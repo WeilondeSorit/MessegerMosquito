@@ -2,7 +2,7 @@
 # MessegerMosquito
 
 Android chat client using WebSocket and Jetpack Compose. Connects to `Server-for-Mosquito` backend.
-
+```
 ## Structure
 
 ```
