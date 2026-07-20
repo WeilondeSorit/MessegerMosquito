@@ -60,16 +60,19 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
 
-    // ViewModel for Compose
+    // ViewModel для Compose
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // OkHttp for WebSocket
+    // OkHttp для WebSocket (уже есть)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
-    // JSON processing (org.json)
+    // JSON
     implementation("org.json:json:20230227")
+
+    // Kotlin Coroutines (добавлено для автоматического переподключения)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
     // Testing
     testImplementation(libs.junit)

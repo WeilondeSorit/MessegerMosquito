@@ -38,7 +38,7 @@ fun ChatApp() {
             LoginScreen { login ->
                 myLogin = login
                 // Укажите реальный адрес вашего сервера
-                val serverUrl = "wss://9fb489f06a369f8b-188-232-4-33.serveousercontent.com" // замените на ваш
+                val serverUrl = "wss://gotten-skylight-fraying.ngrok-free.dev"
                 viewModel.connect(login, serverUrl)
                 currentScreen = Screen.Conversations
             }

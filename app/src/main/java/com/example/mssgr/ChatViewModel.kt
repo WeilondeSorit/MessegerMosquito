@@ -5,178 +5,204 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import okhttp3.*
-import okhttp3.logging.HttpLoggingInterceptor
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 class ChatViewModel : ViewModel() {
 
     // Состояния
+    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
+    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
+
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
     val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()
 
-    private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
-    val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
-
+    // Переменные для WebSocket и переподключения
     private var webSocket: WebSocket? = null
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .addInterceptor(HttpLoggingInterceptor().setLevel(HttpLoggingInterceptor.Level.BODY))
-        .build()
+    private var currentUsername = ""
+    private var currentServerUrl = ""
+    private var reconnectAttempts = 0
+    private val maxReconnectAttempts = 10
+    private var isManualDisconnect = false
 
-    private var myLogin: String = ""
-    private var currentOtherUser: String? = null
-
-    // Подключение к серверу
-    fun connect(login: String, serverUrl: String) {
-        myLogin = login
-        val request = Request.Builder().url("$serverUrl?username=$login").build()
-        webSocket = client.newWebSocket(request, createWebSocketListener())
+    fun connect(username: String, serverUrl: String) {
+        currentUsername = username
+        currentServerUrl = serverUrl
+        isManualDisconnect = false
+        reconnectAttempts = 0
         _connectionState.value = ConnectionState.Connecting
+        establishConnection()
     }
 
-    // Запрос списка диалогов
-    fun loadConversations() {
-        val json = JSONObject().apply {
-            put("type", "get_conversations")
+    private fun establishConnection() {
+        val client = OkHttpClient.Builder()
+            .pingInterval(30, TimeUnit.SECONDS)
+            .build()
+
+        val request = Request.Builder()
+            .url("$currentServerUrl?username=$currentUsername")
+            .build()
+
+        webSocket = client.newWebSocket(request, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                viewModelScope.launch {
+                    _connectionState.value = ConnectionState.Connected
+                    reconnectAttempts = 0
+                    sendRequest("get_conversations")
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                handleIncomingMessage(text)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                // не используется
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                viewModelScope.launch {
+                    _connectionState.value = ConnectionState.Disconnected
+                    attemptReconnect()
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                viewModelScope.launch {
+                    _connectionState.value = ConnectionState.Error(t.message ?: "Connection error")
+                    attemptReconnect()
+                }
+            }
+        })
+    }
+
+    private fun attemptReconnect() {
+        if (isManualDisconnect) return
+        if (reconnectAttempts >= maxReconnectAttempts) {
+            _connectionState.value = ConnectionState.Error("Max reconnect attempts exceeded")
+            return
         }
-        webSocket?.send(json.toString())
-    }
-
-    // Запрос истории сообщений с конкретным пользователем
-    fun loadMessagesWith(otherUser: String) {
-        currentOtherUser = otherUser
-        val json = JSONObject().apply {
-            put("type", "get_messages")
-            put("with", otherUser)
+        viewModelScope.launch {
+            val delay = calculateBackoffDelay(reconnectAttempts)
+            delay(delay)
+            reconnectAttempts++
+            _connectionState.value = ConnectionState.Connecting
+            establishConnection()
         }
-        webSocket?.send(json.toString())
     }
 
-    // Отправка обычного сообщения
+    private fun calculateBackoffDelay(attempt: Int): Long {
+        val base = 1000L
+        val max = 30000L
+        val delay = base * (1L shl attempt.coerceAtMost(5))
+        return delay.coerceAtMost(max)
+    }
+
+    private fun handleIncomingMessage(text: String) {
+        try {
+            val json = JSONObject(text)
+            val type = json.optString("type")
+            when (type) {
+                "conversations" -> {
+                    val list = json.getJSONArray("list")
+                    val convs = (0 until list.length()).map { i ->
+                        val obj = list.getJSONObject(i)
+                        Conversation(
+                            with = obj.getString("with"),
+                            lastMessage = obj.getString("last_message"),
+                            timestamp = obj.getLong("timestamp")
+                        )
+                    }
+                    _conversations.value = convs
+                }
+                "messages" -> {
+                    val with = json.getString("with")
+                    val list = json.getJSONArray("list")
+                    val msgs = (0 until list.length()).map { i ->
+                        val obj = list.getJSONObject(i)
+                        ChatMessage(
+                            from = obj.getString("from"),
+                            to = obj.getString("to"),
+                            text = obj.getString("text"),
+                            timestamp = obj.getLong("timestamp"),
+                            isMine = obj.getString("from") == currentUsername
+                        )
+                    }
+                    _messages.value = msgs
+                }
+                "error" -> {
+                    val errorMsg = json.optString("error", "Unknown error")
+                    _connectionState.value = ConnectionState.Error(errorMsg)
+                }
+                else -> {
+                    // Обычное сообщение
+                    val from = json.getString("from")
+                    val to = json.getString("to")
+                    val text = json.getString("text")
+                    val timestamp = json.getLong("timestamp")
+                    val newMsg = ChatMessage(from, to, text, timestamp, from == currentUsername)
+                    _messages.value = _messages.value + newMsg
+                }
+            }
+        } catch (e: Exception) {
+            // игнорируем
+        }
+    }
+
     fun sendMessage(text: String, toUser: String) {
+        val timestamp = System.currentTimeMillis() / 1000
         val json = JSONObject().apply {
             put("type", "chat")
-            put("from", myLogin)
+            put("from", currentUsername)
             put("to", toUser)
             put("text", text)
+            put("timestamp", timestamp)
         }
         webSocket?.send(json.toString())
-
         // Оптимистичное добавление
-        val msg = ChatMessage(
-            from = myLogin,
-            to = toUser,
-            text = text,
-            timestamp = System.currentTimeMillis() / 1000,
-            isMine = true
-        )
-        _messages.value += msg
+        val tempMsg = ChatMessage(currentUsername, toUser, text, timestamp, true)
+        _messages.value = _messages.value + tempMsg
     }
 
-    // Закрытие соединения
+    fun loadMessagesWith(otherUser: String) {
+        sendRequest("get_messages", "with" to otherUser)
+    }
+
+    private fun sendRequest(type: String, vararg params: Pair<String, String>) {
+        val json = JSONObject().apply {
+            put("type", type)
+            params.forEach { (key, value) -> put(key, value) }
+        }
+        webSocket?.send(json.toString())
+    }
+
+    fun clearMessages() {
+        _messages.value = emptyList()
+    }
+
     fun disconnect() {
-        webSocket?.close(1000, "Пользователь вышел")
+        isManualDisconnect = true
+        webSocket?.close(1000, "User logout")
         webSocket = null
         _connectionState.value = ConnectionState.Disconnected
     }
 
-    // Очистка сообщений (при смене собеседника)
-    fun clearMessages() {
-        _messages.value = emptyList()
-        currentOtherUser = null
-    }
-
-    private fun createWebSocketListener() = object : WebSocketListener() {
-        override fun onOpen(webSocket: WebSocket, response: Response) {
-            _connectionState.value = ConnectionState.Connected
-            // После подключения сразу запрашиваем список диалогов
-            loadConversations()
-        }
-
-        override fun onMessage(webSocket: WebSocket, text: String) {
-            try {
-                val json = JSONObject(text)
-                val type = json.optString("type")
-
-                when (type) {
-                    "conversations" -> {
-                        // Получен список диалогов
-                        val list = json.getJSONArray("list")
-                        val convList = mutableListOf<Conversation>()
-                        for (i in 0 until list.length()) {
-                            val item = list.getJSONObject(i)
-                            convList.add(
-                                Conversation(
-                                    with = item.getString("with"),
-                                    lastMessage = item.getString("last_message"),
-                                    timestamp = item.getLong("timestamp")
-                                )
-                            )
-                        }
-                        _conversations.value = convList
-                    }
-                    "messages" -> {
-                        // Получена история сообщений с otherUser
-                        val with = json.getString("with")
-                        if (with == currentOtherUser) {
-                            val list = json.getJSONArray("list")
-                            val msgList = mutableListOf<ChatMessage>()
-                            for (i in 0 until list.length()) {
-                                val item = list.getJSONObject(i)
-                                msgList.add(
-                                    ChatMessage(
-                                        from = item.getString("from"),
-                                        to = item.getString("to"),
-                                        text = item.getString("text"),
-                                        timestamp = item.getLong("timestamp"),
-                                        isMine = item.getString("from") == myLogin
-                                    )
-                                )
-                            }
-                            _messages.value = msgList
-                        }
-                    }
-                    else -> {
-                        // Обычное чат-сообщение (без type или type = "chat")
-                        val from = json.getString("from")
-                        val to = json.getString("to")
-                        val msgText = json.getString("text")
-                        val timestamp = json.getLong("timestamp")
-
-                        val message = ChatMessage(
-                            from = from,
-                            to = to,
-                            text = msgText,
-                            timestamp = timestamp,
-                            isMine = from == myLogin
-                        )
-                        _messages.value += message
-                    }
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            _connectionState.value = ConnectionState.Error(t.message ?: "Ошибка соединения")
-        }
-
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            _connectionState.value = ConnectionState.Disconnected
-        }
-    }
-
     override fun onCleared() {
-        super.onCleared()
         disconnect()
+        super.onCleared()
     }
 }
-
