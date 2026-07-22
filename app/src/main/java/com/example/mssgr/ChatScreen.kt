@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +23,7 @@ fun ChatScreen(
     myLogin: String,
     otherLogin: String,
     onBack: () -> Unit,
+    onCall: () -> Unit,
     viewModel: ChatViewModel = viewModel()
 ) {
     val messages by viewModel.messages.collectAsState()
@@ -46,8 +49,11 @@ fun ChatScreen(
         TopAppBar(
             title = { Text("Чат с $otherLogin") },
             navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Text("←")
+                IconButton(onClick = onBack) { Text("←") }
+            },
+            actions = {
+                IconButton(onClick = onCall) {
+                    Icon(Icons.Default.Phone, contentDescription = "Позвонить")
                 }
             }
         )
@@ -70,12 +76,14 @@ fun ChatScreen(
             state = listState
         ) {
             items(messages) { msg ->
-                MessageBubble(message = msg, myLogin = myLogin)
+                MessageBubble(message = msg)
             }
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
@@ -102,13 +110,15 @@ fun ChatScreen(
 }
 
 @Composable
-fun MessageBubble(message: ChatMessage, myLogin: String) {
-    val isMine = message.from == myLogin
+fun MessageBubble(message: ChatMessage) {
+    val isMine = message.isMine
     val backgroundColor = if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
     val alignment = if (isMine) Alignment.End else Alignment.Start
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         horizontalAlignment = alignment
     ) {
         Box(
