@@ -1,6 +1,6 @@
-```markdown
-# MessegerMosquito
 
+# MessegerMosquito
+```
 Android chat client using WebSocket and Jetpack Compose. Connects to `Server-for-Mosquito` backend.
 ```
 ## Structure
@@ -46,4 +46,3 @@ app/src/main/java/com/example/mssgr/
 2. Tap + to start a new chat
 3. Select a contact from the list
 4. Send and receive messages
-```
