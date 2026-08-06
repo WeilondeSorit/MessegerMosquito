@@ -3,6 +3,7 @@ package com.example.mssgr
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -13,6 +14,11 @@ import com.example.mssgr.ui.theme.MssgrTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Включаем edge-to-edge осознанно и единообразно на всех версиях Android.
+        // Начиная с Android 15 (targetSdk 35) система и так рисует контент под системными
+        // панелями, поэтому без этого вызова и правильных отступов в Compose поле ввода
+        // и нижняя панель на некоторых устройствах оказывались за системными кнопками.
+        enableEdgeToEdge()
         setContent {
             MssgrTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -27,9 +33,7 @@ class MainActivity : ComponentActivity() {
 fun ChatApp() {
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Login) }
     var myLogin by remember { mutableStateOf("") }
-
     val viewModel: ChatViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-
     when (val screen = currentScreen) {
         Screen.Login -> {
             LoginScreen { login ->

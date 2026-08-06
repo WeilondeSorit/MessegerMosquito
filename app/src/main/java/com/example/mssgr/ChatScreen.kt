@@ -45,65 +45,81 @@ fun ChatScreen(
         onDispose { viewModel.clearMessages() }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Чат с $otherLogin") },
-            navigationIcon = {
-                IconButton(onClick = onBack) { Text("←") }
-            },
-            actions = {
-                IconButton(onClick = onCall) {
-                    Icon(Icons.Default.Phone, contentDescription = "Позвонить")
+    // Scaffold держит TopAppBar закреплённым сверху отдельно от контента,
+    // поэтому при появлении клавиатуры верхняя панель больше не уезжает за экран.
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Чат с $otherLogin") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Text("←") }
+                },
+                actions = {
+                    IconButton(onClick = onCall) {
+                        Icon(Icons.Default.Phone, contentDescription = "Позвонить")
+                    }
+                }
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                // paddingValues уже учитывает высоту TopAppBar и системную нижнюю панель (жесты/кнопки),
+                // а imePadding дополнительно поднимает контент над клавиатурой, когда она открыта.
+                .padding(paddingValues)
+                .imePadding()
+        ) {
+            when (connectionState) {
+                is ConnectionState.Connecting -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                is ConnectionState.Error -> Text(
+                    text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(8.dp)
+                )
+                else -> {}
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                state = listState,
+                // Если сообщений мало (начало переписки), они выравниваются по низу,
+                // рядом с полем ввода, а не «прилипают» наверху экрана под панелью.
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                items(messages) { msg ->
+                    MessageBubble(message = msg)
                 }
             }
-        )
 
-        when (connectionState) {
-            is ConnectionState.Connecting -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            is ConnectionState.Error -> Text(
-                text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(8.dp)
-            )
-            else -> {}
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-            state = listState
-        ) {
-            items(messages) { msg ->
-                MessageBubble(message = msg)
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Сообщение") },
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = {
-                    if (inputText.isNotBlank()) {
-                        viewModel.sendMessage(inputText, otherLogin)
-                        inputText = ""
-                    }
-                },
-                enabled = connectionState is ConnectionState.Connected
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("→")
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Сообщение") },
+                    singleLine = true
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (inputText.isNotBlank()) {
+                            viewModel.sendMessage(inputText, otherLogin)
+                            inputText = ""
+                        }
+                    },
+                    enabled = connectionState is ConnectionState.Connected
+                ) {
+                    Text("→")
+                }
             }
         }
     }

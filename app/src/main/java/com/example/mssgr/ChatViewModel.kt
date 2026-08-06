@@ -122,9 +122,16 @@ class ChatViewModel : ViewModel() {
                         myLogin,
                         with,
                         ::sendJsonOverWebSocket,
-                        onLocalSdpGenerated = { sdp ->
+                        onLocalOfferGenerated = { sdp ->
                             sendJsonOverWebSocket(JSONObject().apply {
                                 put("type", "call_offer")
+                                put("to", with)
+                                put("sdp", sdp)
+                            })
+                        },
+                        onLocalAnswerGenerated = { sdp ->
+                            sendJsonOverWebSocket(JSONObject().apply {
+                                put("type", "call_answer")
                                 put("to", with)
                                 put("sdp", sdp)
                             })

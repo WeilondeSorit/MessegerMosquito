@@ -12,7 +12,8 @@ class WebRTCManager(
     private val localUsername: String,
     private val remoteUsername: String,
     private val signalSender: (JSONObject) -> Unit,
-    private val onLocalSdpGenerated: (String) -> Unit,
+    private val onLocalOfferGenerated: (String) -> Unit,
+    private val onLocalAnswerGenerated: (String) -> Unit,
     private val onIceCandidate: (IceCandidate) -> Unit,
     private val onConnectionEstablished: () -> Unit,
     private val onError: (String) -> Unit
@@ -61,10 +62,17 @@ class WebRTCManager(
 
     fun onRemoteOffer(sdp: String) {
         if (isOfferer) return
-        createPeerConnection()
-        val audioSource = peerConnectionFactory.createAudioSource(MediaConstraints())
-        localAudioTrack = peerConnectionFactory.createAudioTrack("audio", audioSource)
-        audioSender = peerConnection?.addTrack(localAudioTrack, listOf("0"))
+        // ВАЖНО: не создаём новое PeerConnection здесь — оно уже создано в startCall().
+        // Раньше повторный вызов createPeerConnection() создавал ВТОРОЕ соединение,
+        // и звонящий получал ответ от "чужого" (осиротевшего) соединения, из-за чего
+        // звонок никогда не устанавливался. На случай, если onRemoteOffer придёт
+        // раньше startCall() (маловероятная гонка), делаем ленивую инициализацию.
+        if (peerConnection == null) {
+            createPeerConnection()
+            val audioSource = peerConnectionFactory.createAudioSource(MediaConstraints())
+            localAudioTrack = peerConnectionFactory.createAudioTrack("audio", audioSource)
+            audioSender = peerConnection?.addTrack(localAudioTrack, listOf("0"))
+        }
         peerConnection?.setRemoteDescription(object : SdpObserver {
             override fun onCreateSuccess(p0: SessionDescription?) {}
             override fun onSetSuccess() { createAnswer() }
@@ -194,7 +202,7 @@ class WebRTCManager(
                     peerConnection?.setLocalDescription(object : SdpObserver {
                         override fun onCreateSuccess(p0: SessionDescription?) {}
                         override fun onSetSuccess() {
-                            onLocalSdpGenerated(it.description)
+                            onLocalOfferGenerated(it.description)
                         }
                         override fun onCreateFailure(p0: String?) {}
                         override fun onSetFailure(p0: String?) {}
@@ -218,7 +226,7 @@ class WebRTCManager(
                     peerConnection?.setLocalDescription(object : SdpObserver {
                         override fun onCreateSuccess(p0: SessionDescription?) {}
                         override fun onSetSuccess() {
-                            onLocalSdpGenerated(it.description)
+                            onLocalAnswerGenerated(it.description)
                         }
                         override fun onCreateFailure(p0: String?) {}
                         override fun onSetFailure(p0: String?) {}
