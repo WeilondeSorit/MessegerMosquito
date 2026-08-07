@@ -31,6 +31,9 @@ class ChatViewModel : ViewModel() {
     private var webSocket: WebSocket? = null
     private var myLogin: String = ""
 
+    // Поле для хранения фоновой задачи обновления
+    private var refreshJob: Job? = null
+
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val connectionState: StateFlow<ConnectionState> = _connectionState
 
@@ -58,6 +61,23 @@ class ChatViewModel : ViewModel() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 _connectionState.value = ConnectionState.Connected
                 webSocket.send("""{"type":"get_conversations"}""")
+
+                // Запускаем периодическое обновление списка чатов
+                refreshJob?.cancel() // на случай, если предыдущий ещё жив
+                refreshJob = viewModelScope.launch {
+                    while (isActive) {
+                        delay(20000) // 20 секунд
+                        // Отправляем запрос только если сокет ещё открыт
+                        if (webSocket != null) {
+                            sendJsonOverWebSocket(JSONObject().apply {
+                                put("type", "get_conversations")
+                            })
+                        } else {
+                            // сокет закрыт – выходим из цикла
+                            break
+                        }
+                    }
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -66,6 +86,10 @@ class ChatViewModel : ViewModel() {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 _connectionState.value = ConnectionState.Error(t.message ?: "Connection error")
+                // Отменяем таймер при сбое
+                refreshJob?.cancel()
+                refreshJob = null
+
                 viewModelScope.launch {
                     delay(3000)
                     connect(myLogin, serverUrl)
@@ -74,6 +98,9 @@ class ChatViewModel : ViewModel() {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 _connectionState.value = ConnectionState.Error("Соединение закрыто")
+                // Отменяем таймер при закрытии
+                refreshJob?.cancel()
+                refreshJob = null
             }
         })
     }
@@ -251,6 +278,9 @@ class ChatViewModel : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        // Отменяем таймер при уничтожении ViewModel
+        refreshJob?.cancel()
+        refreshJob = null
         webRTCManager?.dispose()
         webSocket?.close(1000, "App closed")
     }
