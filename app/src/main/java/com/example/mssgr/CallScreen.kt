@@ -1,0 +1,122 @@
+package com.example.mssgr
+
+import android.app.Activity
+import android.content.Context
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CallScreen(
+    myLogin: String,
+    otherLogin: String,
+    onEndCall: () -> Unit,
+    viewModel: ChatViewModel
+) {
+    val callState by viewModel.callState.collectAsState()
+    val context = LocalContext.current
+    var isMuted by remember { mutableStateOf(false) }
+    var isScreenSharing by remember { mutableStateOf(false) }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            viewModel.startScreenShare(result.data!!)
+            isScreenSharing = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.joinCall(otherLogin)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Звонок с $otherLogin") },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        viewModel.leaveCall()
+                        onEndCall()
+                    }) {
+                        Icon(Icons.Default.Close, "Завершить")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentAlignment = Alignment.Center
+        ) {
+            when (val state = callState) {
+                is CallState.Idle -> Text("Инициализация...")
+                is CallState.WaitingForOther -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("Ожидание подключения собеседника...")
+                    }
+                }
+                is CallState.Connecting -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text("Установка соединения...")
+                    }
+                }
+                is CallState.Connected -> {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Соединение установлено", style = MaterialTheme.typography.titleLarge)
+                        Spacer(modifier = Modifier.height(32.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            IconButton(onClick = {
+                                isMuted = !isMuted
+                                viewModel.toggleMicrophone(isMuted)
+                            }) {
+                                Icon(
+                                    if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                    contentDescription = "Микрофон",
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
+                            IconButton(onClick = {
+                                if (isScreenSharing) {
+                                    isScreenSharing = false
+                                    // stop не реализован, можно добавить
+                                } else {
+                                    val mediaProjectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                    screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+                                }
+                            }) {
+                                Icon(
+                                    if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
+                                    contentDescription = "Экран",
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                is CallState.Ended -> {
+                    Text("Звонок завершён: ${state.reason}", color = MaterialTheme.colorScheme.error)
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(onClick = onEndCall) {
+                        Text("Выйти")
+                    }
+                }
+            }
+        }
+    }
+}
