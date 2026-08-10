@@ -34,6 +34,7 @@ fun ChatApp() {
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Login) }
     var myLogin by remember { mutableStateOf("") }
     val viewModel: ChatViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+
     when (val screen = currentScreen) {
         Screen.Login -> {
             LoginScreen { login ->
@@ -46,7 +47,8 @@ fun ChatApp() {
         Screen.Conversations -> {
             ConversationsScreen(
                 myLogin = myLogin,
-                onStartChat = { other -> currentScreen = Screen.Chat(other) }
+                onStartChat = { other -> currentScreen = Screen.Chat(other) },
+                onStartSsh = { params -> currentScreen = Screen.SshTerminal(params) }
             )
         }
         is Screen.Chat -> {
@@ -65,6 +67,12 @@ fun ChatApp() {
                 viewModel = viewModel
             )
         }
+        is Screen.SshTerminal -> {
+            SshTerminalScreen(
+                params = screen.params,
+                onBack = { currentScreen = Screen.Conversations }
+            )
+        }
     }
 }
 
@@ -73,4 +81,5 @@ sealed class Screen {
     object Conversations : Screen()
     data class Chat(val otherLogin: String) : Screen()
     data class Call(val otherLogin: String) : Screen()
+    data class SshTerminal(val params: SshConnectionParams) : Screen()  // новый экран
 }

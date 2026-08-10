@@ -1,5 +1,6 @@
 package com.example.mssgr
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.mssgr.ui.theme.NeumorphicShapes
@@ -24,12 +26,25 @@ import java.util.*
 fun ConversationsScreen(
     myLogin: String,
     onStartChat: (String) -> Unit,
+    onStartSsh: (SshConnectionParams) -> Unit,
     viewModel: ChatViewModel = viewModel()
 ) {
     val conversations by viewModel.conversations.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     var showNewChatDialog by remember { mutableStateOf(false) }
     var newChatUser by remember { mutableStateOf("") }
+
+    // Для режима разработчика
+    var dialogOpenCount by remember { mutableStateOf(0) }
+    var developerModeEnabled by remember { mutableStateOf(false) }
+    var isSshMode by remember { mutableStateOf(false) }
+    // Поля SSH
+    var sshLogin by remember { mutableStateOf("") }
+    var sshHost by remember { mutableStateOf("") }
+    var sshPort by remember { mutableStateOf("22") }
+    var sshPassword by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -94,34 +109,151 @@ fun ConversationsScreen(
         }
     }
 
+    // Диалог нового чата
     if (showNewChatDialog) {
         AlertDialog(
-            onDismissRequest = { showNewChatDialog = false },
+            onDismissRequest = {
+                showNewChatDialog = false
+                dialogOpenCount++
+                if (dialogOpenCount >= 6 && !developerModeEnabled) {
+                    developerModeEnabled = true
+                    Toast.makeText(context, "Режим разработчика включён!", Toast.LENGTH_SHORT).show()
+                }
+            },
             title = { Text("Новый чат") },
             text = {
-                OutlinedTextField(
-                    value = newChatUser,
-                    onValueChange = { newChatUser = it },
-                    label = { Text("Логин собеседника") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        disabledBorderColor = Color.Transparent,
-                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                    )
-                )
+                Column {
+                    if (developerModeEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = isSshMode,
+                                onCheckedChange = { isSshMode = it }
+                            )
+                            Text("Подключиться к компьютеру по SSH")
+                        }
+                        if (isSshMode) {
+                            OutlinedTextField(
+                                value = sshLogin,
+                                onValueChange = { sshLogin = it },
+                                label = { Text("Логин (пользователь)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = sshHost,
+                                onValueChange = { sshHost = it },
+                                label = { Text("Хост (IP или домен)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = sshPort,
+                                onValueChange = { sshPort = it },
+                                label = { Text("Порт (по умолчанию 22)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = sshPassword,
+                                onValueChange = { sshPassword = it },
+                                label = { Text("Пароль (опционально)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = newChatUser,
+                                onValueChange = { newChatUser = it },
+                                label = { Text("Логин собеседника") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = Color.Transparent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    disabledBorderColor = Color.Transparent,
+                                    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                )
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = newChatUser,
+                            onValueChange = { newChatUser = it },
+                            label = { Text("Логин собеседника") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                disabledBorderColor = Color.Transparent,
+                                focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                            )
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (newChatUser.isNotBlank()) {
-                            showNewChatDialog = false
-                            onStartChat(newChatUser)
+                        showNewChatDialog = false
+                        if (developerModeEnabled && isSshMode) {
+                            val port = sshPort.toIntOrNull() ?: 22
+                            val params = SshConnectionParams(
+                                login = sshLogin,
+                                host = sshHost,
+                                port = port,
+                                password = sshPassword
+                            )
+                            onStartSsh(params)
+                        } else {
+                            if (newChatUser.isNotBlank()) {
+                                onStartChat(newChatUser)
+                            }
                         }
                     },
                     modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
@@ -131,13 +263,19 @@ fun ConversationsScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showNewChatDialog = false },
+                    onClick = {
+                        showNewChatDialog = false
+                        dialogOpenCount++
+                        if (dialogOpenCount >= 6 && !developerModeEnabled) {
+                            developerModeEnabled = true
+                            Toast.makeText(context, "Режим разработчика включён!", Toast.LENGTH_SHORT).show()
+                        }
+                    },
                     modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
                 ) {
                     Text("Отмена")
                 }
-            },
-
+            }
         )
     }
 }
@@ -182,3 +320,10 @@ private fun formatTime(timestamp: Long): String {
     val date = Date(timestamp * 1000)
     return SimpleDateFormat("HH:mm dd.MM", Locale.getDefault()).format(date)
 }
+
+data class SshConnectionParams(
+    val login: String,
+    val host: String,
+    val port: Int = 22,
+    val password: String = ""
+)

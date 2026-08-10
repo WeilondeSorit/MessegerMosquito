@@ -61,6 +61,7 @@ dependencies {
     implementation("org.json:json:20230227")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("androidx.compose.ui:ui-graphics:1.7.5")
+    implementation("com.jcraft:jsch:0.1.55")
     // Вместо implementation("io.webrtc:google-webrtc:1.0.32006")
     implementation("io.getstream:stream-webrtc-android:1.1.3")
 
