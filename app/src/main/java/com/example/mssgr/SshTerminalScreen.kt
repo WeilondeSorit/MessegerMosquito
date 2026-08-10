@@ -1,0 +1,148 @@
+package com.example.mssgr
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.mssgr.ui.theme.NeumorphicShapes
+import com.example.mssgr.ui.theme.neumorphicElevated
+import com.example.mssgr.ui.theme.neumorphicPressed
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SshTerminalScreen(
+    params: SshConnectionParams,
+    onBack: () -> Unit,
+    viewModel: SshViewModel = viewModel()
+) {
+    val outputLines by viewModel.outputLines.collectAsState()
+    val connectionState by viewModel.connectionState.collectAsState()
+    val listState = rememberLazyListState()
+    var inputText by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        viewModel.connect(params.login, params.host, params.port, params.password)
+    }
+
+    LaunchedEffect(outputLines.size) {
+        if (outputLines.isNotEmpty()) {
+            listState.animateScrollToItem(outputLines.size - 1)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.disconnect() }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("${params.login}@${params.host}") },
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Закрыть")
+                    }
+                },
+                // Без кнопки звонка
+                modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+            )
+        }
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .imePadding()
+        ) {
+            when (connectionState) {
+                is ConnectionState.Connecting -> LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                )
+                is ConnectionState.Error -> Text(
+                    text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(8.dp)
+                )
+                else -> {}
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                state = listState,
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                items(outputLines) { line ->
+                    Text(
+                        text = line,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(vertical = 1.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+                    placeholder = { Text("Команда") },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                    )
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Button(
+                    onClick = {
+                        if (inputText.isNotBlank()) {
+                            viewModel.sendCommand(inputText)
+                            inputText = ""
+                        }
+                    },
+                    enabled = connectionState is ConnectionState.Connected,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = null,
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(">")
+                }
+            }
+        }
+    }
+}

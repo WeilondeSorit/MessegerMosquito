@@ -14,6 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.mssgr.ui.theme.NeumorphicShapes
+import com.example.mssgr.ui.theme.neumorphicElevated
+import com.example.mssgr.ui.theme.neumorphicPressed
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,74 +49,108 @@ fun CallScreen(
             TopAppBar(
                 title = { Text("Звонок с $otherLogin") },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        viewModel.leaveCall()
-                        onEndCall()
-                    }) {
+                    IconButton(
+                        onClick = {
+                            viewModel.leaveCall()
+                            onEndCall()
+                        },
+                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    ) {
                         Icon(Icons.Default.Close, "Завершить")
                     }
-                }
+                },
+                modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
             )
         }
     ) { padding ->
         Box(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
             contentAlignment = Alignment.Center
         ) {
             when (val state = callState) {
                 is CallState.Idle -> Text("Инициализация...")
                 is CallState.WaitingForOther -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(
+                            modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                        )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("Ожидание подключения собеседника...")
                     }
                 }
                 is CallState.Connecting -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
+                        CircularProgressIndicator(
+                            modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                        )
                         Spacer(modifier = Modifier.height(16.dp))
                         Text("Установка соединения...")
                     }
                 }
                 is CallState.Connected -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Соединение установлено", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Соединение установлено",
+                            style = MaterialTheme.typography.titleLarge
+                        )
                         Spacer(modifier = Modifier.height(32.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                            IconButton(onClick = {
-                                isMuted = !isMuted
-                                viewModel.toggleMicrophone(isMuted)
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    isMuted = !isMuted
+                                    viewModel.toggleMicrophone(isMuted)
+                                },
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                            ) {
                                 Icon(
                                     if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                                     contentDescription = "Микрофон",
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(32.dp)
                                 )
                             }
-                            IconButton(onClick = {
-                                if (isScreenSharing) {
-                                    isScreenSharing = false
-                                    // stop не реализован, можно добавить
-                                } else {
-                                    val mediaProjectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                                    screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
-                                }
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    if (isScreenSharing) {
+                                        isScreenSharing = false
+                                    } else {
+                                        val mediaProjectionManager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                                        screenCaptureLauncher.launch(mediaProjectionManager.createScreenCaptureIntent())
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                            ) {
                                 Icon(
                                     if (isScreenSharing) Icons.Default.StopScreenShare else Icons.Default.ScreenShare,
                                     contentDescription = "Экран",
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(32.dp)
                                 )
                             }
                         }
                     }
                 }
                 is CallState.Ended -> {
-                    Text("Звонок завершён: ${state.reason}", color = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = onEndCall) {
-                        Text("Выйти")
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Звонок завершён: ${state.reason}",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = onEndCall,
+                            modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            elevation = null
+                        ) {
+                            Text("Выйти")
+                        }
                     }
                 }
             }
