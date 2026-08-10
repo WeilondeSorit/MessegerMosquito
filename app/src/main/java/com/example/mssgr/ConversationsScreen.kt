@@ -106,7 +106,7 @@ fun ConversationsScreen(
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.small),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
@@ -137,7 +137,7 @@ fun ConversationsScreen(
                     Text("Отмена")
                 }
             },
-            modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+
         )
     }
 }
