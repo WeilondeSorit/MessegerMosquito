@@ -1,6 +1,5 @@
 package com.example.mssgr
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -12,8 +11,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.mssgr.ui.theme.NeumorphicShapes
+import com.example.mssgr.ui.theme.neumorphic
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.mssgr.ui.theme.neumorphicElevated
+import com.example.mssgr.ui.theme.neumorphicPressed
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -45,33 +50,42 @@ fun ChatScreen(
         onDispose { viewModel.clearMessages() }
     }
 
-    // Scaffold держит TopAppBar закреплённым сверху отдельно от контента,
-    // поэтому при появлении клавиатуры верхняя панель больше не уезжает за экран.
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Чат с $otherLogin") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Text("←") }
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    ) {
+                        Text("<")
+                    }
                 },
                 actions = {
-                    IconButton(onClick = onCall) {
+                    IconButton(
+                        onClick = onCall,
+                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    ) {
                         Icon(Icons.Default.Phone, contentDescription = "Позвонить")
                     }
-                }
+                },
+                modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
             )
         }
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // paddingValues уже учитывает высоту TopAppBar и системную нижнюю панель (жесты/кнопки),
-                // а imePadding дополнительно поднимает контент над клавиатурой, когда она открыта.
                 .padding(paddingValues)
                 .imePadding()
         ) {
             when (connectionState) {
-                is ConnectionState.Connecting -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                is ConnectionState.Connecting -> LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                )
                 is ConnectionState.Error -> Text(
                     text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
                     color = MaterialTheme.colorScheme.error,
@@ -86,8 +100,6 @@ fun ChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
                 state = listState,
-                // Если сообщений мало (начало переписки), они выравниваются по низу,
-                // рядом с полем ввода, а не «прилипают» наверху экрана под панелью.
                 verticalArrangement = Arrangement.Bottom
             ) {
                 items(messages) { msg ->
@@ -104,11 +116,20 @@ fun ChatScreen(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
                     placeholder = { Text("Сообщение") },
-                    singleLine = true
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                    )
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Button(
                     onClick = {
                         if (inputText.isNotBlank()) {
@@ -116,9 +137,19 @@ fun ChatScreen(
                             inputText = ""
                         }
                     },
-                    enabled = connectionState is ConnectionState.Connected
+                    enabled = connectionState is ConnectionState.Connected,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    elevation = null,
+                    contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text("→")
+                    Text(">")
                 }
             }
         }
@@ -128,7 +159,6 @@ fun ChatScreen(
 @Composable
 fun MessageBubble(message: ChatMessage) {
     val isMine = message.isMine
-    val backgroundColor = if (isMine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
     val alignment = if (isMine) Alignment.End else Alignment.Start
 
     Column(
@@ -139,9 +169,12 @@ fun MessageBubble(message: ChatMessage) {
     ) {
         Box(
             modifier = Modifier
-                .clip(MaterialTheme.shapes.medium)
-                .background(backgroundColor)
-                .padding(8.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(NeumorphicShapes.medium))
+                .neumorphic(
+                    cornerRadius = NeumorphicShapes.medium,
+                    isPressed = isMine
+                )
+                .padding(12.dp)
         ) {
             Text(text = message.text)
         }

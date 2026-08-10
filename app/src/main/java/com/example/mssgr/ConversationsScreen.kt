@@ -10,8 +10,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.mssgr.ui.theme.NeumorphicShapes
+import com.example.mssgr.ui.theme.neumorphicElevated
+import com.example.mssgr.ui.theme.neumorphicPressed
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -32,38 +36,55 @@ fun ConversationsScreen(
             TopAppBar(
                 title = { Text("Диалоги ($myLogin)") },
                 actions = {
-                    IconButton(onClick = { showNewChatDialog = true }) {
+                    IconButton(
+                        onClick = { showNewChatDialog = true },
+                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.small)
+                    ) {
                         Icon(Icons.Default.Add, contentDescription = "Новый чат")
                     }
-                }
+                },
+                modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.small)
             )
-        },
-        content = { paddingValues ->
-            Box(modifier = Modifier.padding(paddingValues)) {
-                when (connectionState) {
-                    is ConnectionState.Connecting -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    }
-                    is ConnectionState.Error -> {
-                        Text(
-                            text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
-                            modifier = Modifier.padding(16.dp)
+        }
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            when (connectionState) {
+                is ConnectionState.Connecting -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
                         )
                     }
-                    else -> {
-                        if (conversations.isEmpty()) {
-                            Text(
-                                text = "Нет диалогов. Начните новый чат.",
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        } else {
-                            LazyColumn {
-                                items(conversations) { conv ->
-                                    ConversationItem(conv) {
-                                        onStartChat(conv.with)
-                                    }
+                }
+                is ConnectionState.Error -> {
+                    Text(
+                        text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                else -> {
+                    if (conversations.isEmpty()) {
+                        Text(
+                            text = "Нет диалогов. Начните новый чат.",
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(conversations) { conv ->
+                                ConversationItem(conv) {
+                                    onStartChat(conv.with)
                                 }
                             }
                         }
@@ -71,7 +92,7 @@ fun ConversationsScreen(
                 }
             }
         }
-    )
+    }
 
     if (showNewChatDialog) {
         AlertDialog(
@@ -82,7 +103,17 @@ fun ConversationsScreen(
                     value = newChatUser,
                     onValueChange = { newChatUser = it },
                     label = { Text("Логин собеседника") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        disabledBorderColor = Color.Transparent,
+                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                    )
                 )
             },
             confirmButton = {
@@ -92,16 +123,21 @@ fun ConversationsScreen(
                             showNewChatDialog = false
                             onStartChat(newChatUser)
                         }
-                    }
+                    },
+                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
                 ) {
                     Text("Начать")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showNewChatDialog = false }) {
+                TextButton(
+                    onClick = { showNewChatDialog = false },
+                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                ) {
                     Text("Отмена")
                 }
-            }
+            },
+            modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
         )
     }
 }
@@ -111,9 +147,12 @@ fun ConversationItem(conv: Conversation, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            .clickable { onClick() }
+            .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
