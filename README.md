@@ -1,8 +1,18 @@
 
 # MessegerMosquito
-```
-Android chat client using WebSocket and Jetpack Compose. Connects to `Server-for-Mosquito` backend.
-```
+
+A self-hosted messenger consisting of an Android client and a WebSocket backend. The entire application can be deployed locally, allowing users to run their own messaging server without relying on a third-party service. 
+The Android client is built with Kotlin and Jetpack Compose, while the backend provides real-time communication through WebSockets.
+
+## Features
+- Real-time messaging over WebSockets
+- Android client built with Kotlin and Jetpack Compose
+- Self-hosted backend
+- Local deployment without external messaging services
+- Username-based authentication
+- One-to-one conversations
+- Docker-based backend deployment
+
 ## Structure
 
 ```
@@ -32,13 +42,19 @@ app/src/main/java/com/example/mssgr/
 
 ## Setup
 
-1. Clone the repository
+1. Clone this repository
 2. Open in Android Studio
-3. Update WebSocket URL in `MainActivity.kt`:
+3. Run server:
+   ```bash
+   git clone https://github.com/WeilondeSorit/Server-for-Mosquito.git
+   cd Server-for-Mosquito
+   docke-compose up --build
+   ```
+5. Update WebSocket URL in `MainActivity.kt`:
    ```kotlin
    val serverUrl = "ws://your-server-address:port"
    ```
-4. Build and run
+6. Build and run
 
 ## Usage
 
