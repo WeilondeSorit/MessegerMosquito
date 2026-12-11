@@ -1,217 +1,173 @@
 package com.example.mssgr
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.mssgr.ui.theme.NeumorphicShapes
 import com.example.mssgr.ui.theme.neumorphicElevated
+import com.example.mssgr.ui.theme.neumorphicPressed
 
 @Composable
-fun LoginScreen(onLogin: (String) -> Unit) {
-    var isRegistration by remember { mutableStateOf(false) }
-    var login by remember { mutableStateOf("") }
+fun LoginScreen(
+    onSubmit: (username: String, password: String, register: Boolean) -> Unit,
+    loading: Boolean,
+    error: String?
+) {
+    var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
+    var passwordConfirmation by remember { mutableStateOf("") }
+    var isRegistration by remember { mutableStateOf(false) }
     var passwordVisible by remember { mutableStateOf(false) }
 
-    val passwordTransformation = if (passwordVisible) {
-        VisualTransformation.None
-    } else {
-        PasswordVisualTransformation()
-    }
-    val canSubmit = login.isNotBlank() && password.isNotBlank() &&
-            (!isRegistration || password == confirmPassword)
+    val normalizedUsername = username.trim()
+    val validUsername = normalizedUsername.length in 4..32 &&
+            normalizedUsername.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+    val validPassword = password.length >= 6
+    val confirmationMatches = !isRegistration || passwordConfirmation == password
+    val canSubmit = validUsername && validPassword && confirmationMatches && !loading
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 28.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Card(
+        Text(
+            text = "Mosquito",
+            style = MaterialTheme.typography.headlineLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 28.dp)
+        )
+
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("Никнейм (от 4 символов)") },
+            singleLine = true,
+            enabled = !loading,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp),
-            shape = RoundedCornerShape(NeumorphicShapes.large),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-        ) {
-            Column(
+                .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color.Transparent,
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                cursorColor = MaterialTheme.colorScheme.primary
+            )
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("Пароль (от 6 символов)") },
+            singleLine = true,
+            enabled = !loading,
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        contentDescription = if (passwordVisible) "Скрыть пароль" else "Показать пароль",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = Color.Transparent,
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                cursorColor = MaterialTheme.colorScheme.primary
+            )
+        )
+
+        if (isRegistration) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = passwordConfirmation,
+                onValueChange = { passwordConfirmation = it },
+                label = { Text("Повторите пароль") },
+                singleLine = true,
+                enabled = !loading,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "MSSGR",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold
+                    .neumorphicPressed(cornerRadius = NeumorphicShapes.medium),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedLabelColor = MaterialTheme.colorScheme.primary,
+                    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    cursorColor = MaterialTheme.colorScheme.primary
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = if (isRegistration) "Создание аккаунта" else "С возвращением",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            )
+        }
 
-                Spacer(modifier = Modifier.height(20.dp))
+        if (!error.isNullOrBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Text(error, color = MaterialTheme.colorScheme.error)
+        }
+        if (isRegistration && passwordConfirmation.isNotEmpty() && !confirmationMatches) {
+            Text("Пароли не совпадают", color = MaterialTheme.colorScheme.error)
+        }
 
-                OutlinedTextField(
-                    value = login,
-                    onValueChange = { login = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Логин") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                    colors = authFieldColors()
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Пароль") },
-                    singleLine = true,
-                    visualTransformation = passwordTransformation,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = {
-                        TextButton(
-                            onClick = { passwordVisible = !passwordVisible },
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            Text(if (passwordVisible) "Скрыть" else "Показать")
-                        }
-                    },
-                    colors = authFieldColors()
-                )
-
-                if (isRegistration) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = confirmPassword,
-                        onValueChange = { confirmPassword = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Повторите пароль") },
-                        singleLine = true,
-                        visualTransformation = passwordTransformation,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        isError = confirmPassword.isNotEmpty() && password != confirmPassword,
-                        colors = authFieldColors()
-                    )
-                    if (confirmPassword.isNotEmpty() && password != confirmPassword) {
-                        Text(
-                            text = "Пароли не совпадают",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
+        Spacer(Modifier.height(20.dp))
+        Button(
+            onClick = { onSubmit(normalizedUsername, password, isRegistration) },
+            enabled = canSubmit,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary,
+                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ),
+            elevation = null,
+            contentPadding = PaddingValues(0.dp)
+        ) {
+            Text(
+                when {
+                    loading -> "Подключение..."
+                    isRegistration -> "Зарегистрироваться"
+                    else -> "Войти"
                 }
+            )
+        }
 
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Button(
-                    onClick = { if (canSubmit) onLogin(login.trim()) },
-                    enabled = canSubmit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
-                    shape = RoundedCornerShape(NeumorphicShapes.medium),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                    )
-                ) {
-                    Text(
-                        text = if (isRegistration) "Зарегистрироваться" else "Войти",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                TextButton(
-                    onClick = {
-                        isRegistration = !isRegistration
-                        confirmPassword = ""
-                    },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    )
-                ) {
-                    Text(
-                        if (isRegistration) "Уже есть аккаунт? Войти"
-                        else "Нет аккаунта? Зарегистрироваться",
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Временный режим: сервер пока использует вход по логину. Пароль не отправляется и не сохраняется.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
+        TextButton(
+            onClick = {
+                isRegistration = !isRegistration
+                passwordConfirmation = ""
+            },
+            enabled = !loading,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+        ) {
+            Text(if (isRegistration) "Уже есть аккаунт? Войти" else "Создать аккаунт")
         }
     }
 }
-
-@Composable
-private fun authFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedTextColor = MaterialTheme.colorScheme.onSurface,
-    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-    cursorColor = MaterialTheme.colorScheme.primary,
-    focusedBorderColor = MaterialTheme.colorScheme.primary,
-    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-    focusedLabelColor = MaterialTheme.colorScheme.primary,
-    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
-)

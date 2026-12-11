@@ -33,13 +33,9 @@ fun SshTerminalScreen(
     LaunchedEffect(Unit) {
         viewModel.connect(params.login, params.host, params.port, params.password)
     }
-
     LaunchedEffect(outputLines.size) {
-        if (outputLines.isNotEmpty()) {
-            listState.animateScrollToItem(outputLines.size - 1)
-        }
+        if (outputLines.isNotEmpty()) listState.animateScrollToItem(outputLines.size - 1)
     }
-
     DisposableEffect(Unit) {
         onDispose { viewModel.disconnect() }
     }
@@ -53,7 +49,7 @@ fun SshTerminalScreen(
                         onClick = onBack,
                         modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Закрыть")
+                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = MaterialTheme.colorScheme.primary)
                     }
                 },
                 modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
@@ -68,23 +64,19 @@ fun SshTerminalScreen(
         ) {
             when (connectionState) {
                 is ConnectionState.Connecting -> LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary
                 )
                 is ConnectionState.Error -> Text(
                     text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(8.dp)
                 )
-                else -> {}
+                else -> Unit
             }
 
             LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp),
                 state = listState,
                 verticalArrangement = Arrangement.Bottom
             ) {
@@ -92,15 +84,14 @@ fun SshTerminalScreen(
                     Text(
                         text = line,
                         fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(vertical = 1.dp)
                     )
                 }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -112,14 +103,15 @@ fun SshTerminalScreen(
                     placeholder = { Text("Команда") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = Color.Transparent,
                         disabledBorderColor = Color.Transparent,
-                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                        focusedLabelColor = MaterialTheme.colorScheme.primary,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     )
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(Modifier.width(10.dp))
                 Button(
                     onClick = {
                         if (inputText.isNotBlank()) {
@@ -134,14 +126,14 @@ fun SshTerminalScreen(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.primary,
                         disabledContainerColor = MaterialTheme.colorScheme.surface,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     elevation = null,
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text(">")
+                    Text(">", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

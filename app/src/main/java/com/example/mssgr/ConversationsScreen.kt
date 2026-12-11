@@ -13,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,7 +20,8 @@ import com.example.mssgr.ui.theme.NeumorphicShapes
 import com.example.mssgr.ui.theme.neumorphicElevated
 import com.example.mssgr.ui.theme.neumorphicPressed
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,11 +37,9 @@ fun ConversationsScreen(
     var showNewChatDialog by remember { mutableStateOf(false) }
     var newChatUser by remember { mutableStateOf("") }
 
-    // Developer mode is enabled by six actual taps on the + icon.
-    var plusTapCount by remember { mutableStateOf(0) }
+    var plusTapCount by remember { mutableIntStateOf(0) }
     var developerModeEnabled by remember { mutableStateOf(false) }
     var isSshMode by remember { mutableStateOf(false) }
-
     var sshLogin by remember { mutableStateOf("") }
     var sshHost by remember { mutableStateOf("") }
     var sshPort by remember { mutableStateOf("22") }
@@ -52,26 +50,29 @@ fun ConversationsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Диалоги ($myLogin)") },
+                title = {
+                    Column {
+                        Text("Mosquito")
+                        Text(myLogin, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
                 actions = {
                     IconButton(
                         onClick = {
-                            if (!developerModeEnabled) {
-                                plusTapCount++
-                                if (plusTapCount >= 6) {
-                                    developerModeEnabled = true
-                                    Toast.makeText(
-                                        context,
-                                        "Режим разработчика включён!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                            plusTapCount++
+                            if (plusTapCount >= 6 && !developerModeEnabled) {
+                                developerModeEnabled = true
+                                Toast.makeText(context, "Режим разработчика включён", Toast.LENGTH_SHORT).show()
                             }
                             showNewChatDialog = true
                         },
                         modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.small)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "Новый чат")
+                        Icon(
+                            Icons.Default.Add,
+                            contentDescription = "Новый чат",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 },
                 modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.small)
@@ -85,38 +86,38 @@ fun ConversationsScreen(
         ) {
             when (connectionState) {
                 is ConnectionState.Connecting -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
-                        )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 is ConnectionState.Error -> {
-                    Text(
-                        text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            "Ошибка соединения: ${(connectionState as ConnectionState.Error).message}",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        Text("Повторное подключение...")
+                    }
                 }
                 else -> {
                     if (conversations.isEmpty()) {
-                        Text(
-                            text = "Нет диалогов. Начните новый чат.",
-                            modifier = Modifier.padding(16.dp)
-                        )
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Пока нет диалогов", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(conversations) { conv ->
-                                ConversationItem(conv) {
-                                    onStartChat(conv.with)
-                                }
+                            items(conversations, key = { it.with }) { conversation ->
+                                ConversationItem(conversation) { onStartChat(conversation.with) }
                             }
                         }
                     }
@@ -128,32 +129,31 @@ fun ConversationsScreen(
     if (showNewChatDialog) {
         AlertDialog(
             onDismissRequest = { showNewChatDialog = false },
-            title = { Text(if (developerModeEnabled) "Меню разработчика" else "Новый чат") },
+            title = { Text(if (!developerModeEnabled) "Новый чат" else if (isSshMode) "SSH-подключение" else "Меню разработчика") },
             text = {
                 Column(
                     modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (developerModeEnabled) {
-                        Text(
-                            "Инструменты разработчика",
-                            style = MaterialTheme.typography.titleSmall
-                        )
+                        Text("Инструменты разработчика", style = MaterialTheme.typography.titleSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = isSshMode,
-                                onCheckedChange = { isSshMode = it }
+                                onCheckedChange = { isSshMode = it },
+                                colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary)
                             )
                             Text("Подключиться к компьютеру по SSH")
                         }
-
-                        // This button sits alongside the existing SSH tool in the same developer panel.
                         OutlinedButton(
                             onClick = {
                                 showNewChatDialog = false
                                 onOpenCharacterArchive()
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
                         ) {
                             Text("Character.AI: архив диалогов")
                         }
@@ -163,43 +163,33 @@ fun ConversationsScreen(
                         OutlinedTextField(
                             value = sshLogin,
                             onValueChange = { sshLogin = it },
-                            label = { Text("Логин (пользователь)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                            colors = developerFieldColors()
+                            label = { Text("Пользователь SSH") },
+                            singleLine = true
                         )
                         OutlinedTextField(
                             value = sshHost,
                             onValueChange = { sshHost = it },
-                            label = { Text("Хост (IP или домен)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                            colors = developerFieldColors()
+                            label = { Text("Хост или IP") },
+                            singleLine = true
                         )
                         OutlinedTextField(
                             value = sshPort,
-                            onValueChange = { sshPort = it },
-                            label = { Text("Порт (по умолчанию 22)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                            colors = developerFieldColors()
+                            onValueChange = { sshPort = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Порт") },
+                            singleLine = true
                         )
                         OutlinedTextField(
                             value = sshPassword,
                             onValueChange = { sshPassword = it },
-                            label = { Text("Пароль (опционально)") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                            colors = developerFieldColors()
+                            label = { Text("Пароль (необязательно)") },
+                            singleLine = true
                         )
                     } else {
                         OutlinedTextField(
                             value = newChatUser,
                             onValueChange = { newChatUser = it },
-                            label = { Text("Логин собеседника") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().neumorphicPressed(cornerRadius = NeumorphicShapes.small),
-                            colors = developerFieldColors()
+                            label = { Text("Никнейм собеседника") },
+                            singleLine = true
                         )
                     }
                 }
@@ -212,27 +202,29 @@ fun ConversationsScreen(
                             val port = sshPort.toIntOrNull() ?: 22
                             onStartSsh(
                                 SshConnectionParams(
-                                    login = sshLogin,
-                                    host = sshHost,
+                                    login = sshLogin.trim(),
+                                    host = sshHost.trim(),
                                     port = port,
                                     password = sshPassword
                                 )
                             )
                         } else if (newChatUser.isNotBlank()) {
-                            onStartChat(newChatUser)
+                            onStartChat(newChatUser.trim())
                         }
                     },
-                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text(if (developerModeEnabled && isSshMode) "Подключиться" else "Начать")
+                    Text("Начать", color = MaterialTheme.colorScheme.primary)
                 }
             },
             dismissButton = {
                 TextButton(
                     onClick = { showNewChatDialog = false },
-                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
+                    modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text("Отмена")
+                    Text("Отмена", color = MaterialTheme.colorScheme.primary)
                 }
             }
         )
@@ -240,38 +232,27 @@ fun ConversationsScreen(
 }
 
 @Composable
-private fun developerFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Color.Transparent,
-    unfocusedBorderColor = Color.Transparent,
-    disabledBorderColor = Color.Transparent,
-    focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-    unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-)
-
-@Composable
-fun ConversationItem(conv: Conversation, onClick: () -> Unit) {
+fun ConversationItem(conversation: Conversation, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable(onClick = onClick)
             .neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp)
+            modifier = Modifier.fillMaxWidth().padding(12.dp)
         ) {
-            Text(text = conv.with, style = MaterialTheme.typography.titleMedium)
+            Text(conversation.with, style = MaterialTheme.typography.titleMedium)
             Text(
-                text = conv.lastMessage,
+                conversation.lastMessage,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
             Text(
-                text = formatTime(conv.timestamp),
+                formatConversationTime(conversation.timestamp),
                 style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.align(Alignment.End)
             )
@@ -279,10 +260,8 @@ fun ConversationItem(conv: Conversation, onClick: () -> Unit) {
     }
 }
 
-private fun formatTime(timestamp: Long): String {
-    val date = Date(timestamp * 1000)
-    return SimpleDateFormat("HH:mm dd.MM", Locale.getDefault()).format(date)
-}
+private fun formatConversationTime(timestamp: Long): String =
+    SimpleDateFormat("HH:mm dd.MM", Locale.getDefault()).format(Date(timestamp * 1000))
 
 data class SshConnectionParams(
     val login: String,

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.*
@@ -16,11 +17,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.mssgr.ui.theme.NeumorphicShapes
 import com.example.mssgr.ui.theme.neumorphic
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.example.mssgr.ui.theme.neumorphicElevated
 import com.example.mssgr.ui.theme.neumorphicPressed
 import java.text.SimpleDateFormat
-import java.util.*
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -41,9 +42,7 @@ fun ChatScreen(
     }
 
     LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-        }
+        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
 
     DisposableEffect(Unit) {
@@ -59,7 +58,7 @@ fun ChatScreen(
                         onClick = onBack,
                         modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
                     ) {
-                        Text("<")
+                        Text("<", color = MaterialTheme.colorScheme.primary)
                     }
                 },
                 actions = {
@@ -67,7 +66,11 @@ fun ChatScreen(
                         onClick = onCall,
                         modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
                     ) {
-                        Icon(Icons.Default.Phone, contentDescription = "Позвонить")
+                        Icon(
+                            Icons.Default.Phone,
+                            contentDescription = "Позвонить",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 },
                 modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
@@ -82,16 +85,15 @@ fun ChatScreen(
         ) {
             when (connectionState) {
                 is ConnectionState.Connecting -> LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary
                 )
                 is ConnectionState.Error -> Text(
                     text = "Ошибка: ${(connectionState as ConnectionState.Error).message}",
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(8.dp)
                 )
-                else -> {}
+                else -> Unit
             }
 
             LazyColumn(
@@ -102,15 +104,11 @@ fun ChatScreen(
                 state = listState,
                 verticalArrangement = Arrangement.Bottom
             ) {
-                items(messages) { msg ->
-                    MessageBubble(message = msg)
-                }
+                items(messages) { message -> MessageBubble(message) }
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
@@ -122,14 +120,15 @@ fun ChatScreen(
                     placeholder = { Text("Сообщение") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = Color.Transparent,
                         disabledBorderColor = Color.Transparent,
-                        focusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                        unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                        focusedLabelColor = MaterialTheme.colorScheme.primary,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary
                     )
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(Modifier.width(10.dp))
                 Button(
                     onClick = {
                         if (inputText.isNotBlank()) {
@@ -144,14 +143,14 @@ fun ChatScreen(
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.primary,
                         disabledContainerColor = MaterialTheme.colorScheme.surface,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
                     elevation = null,
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text(">")
+                    Text(">", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -160,35 +159,30 @@ fun ChatScreen(
 
 @Composable
 fun MessageBubble(message: ChatMessage) {
-    val isMine = message.isMine
-    val alignment = if (isMine) Alignment.End else Alignment.Start
-
+    val alignment = if (message.isMine) Alignment.End else Alignment.Start
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalAlignment = alignment
     ) {
         Box(
             modifier = Modifier
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(NeumorphicShapes.medium))
+                .clip(RoundedCornerShape(NeumorphicShapes.medium))
                 .neumorphic(
                     cornerRadius = NeumorphicShapes.medium,
-                    isPressed = isMine
+                    isPressed = message.isMine
                 )
                 .padding(12.dp)
         ) {
-            Text(text = message.text)
+            Text(text = message.text, color = MaterialTheme.colorScheme.onSurface)
         }
         Text(
-            text = formatTime(message.timestamp),
+            text = formatMessageTime(message.timestamp),
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier.padding(horizontal = 4.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
 
-private fun formatTime(timestamp: Long): String {
-    val date = Date(timestamp * 1000)
-    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(date)
-}
+private fun formatMessageTime(timestamp: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(timestamp * 1000))
