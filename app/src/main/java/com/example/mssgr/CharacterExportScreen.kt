@@ -26,6 +26,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.SimpleDateFormat
 import java.util.Date
+import androidx.compose.runtime.setValue
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,6 +61,7 @@ fun CharacterExportScreen(
     val context = LocalContext.current
     val exports by viewModel.exports.collectAsState()
     val chats by viewModel.chats.collectAsState()
+    val chatSortMode by viewModel.chatSortMode.collectAsState()
     val selectedExportId by viewModel.selectedExportId.collectAsState()
     val selectedChatId by viewModel.selectedChatId.collectAsState()
     val reader by viewModel.reader.collectAsState()
@@ -129,6 +133,7 @@ fun CharacterExportScreen(
                     CharacterMessageReader(
                         chatId = selectedChatId,
                         state = reader,
+                        onPrevious = viewModel::previousMessage,
                         onNext = viewModel::nextMessage
                     )
                 }
@@ -137,6 +142,26 @@ fun CharacterExportScreen(
                         text = "Диалогов в архиве: ${chats.size}",
                         style = MaterialTheme.typography.titleMedium
                     )
+                    var sortMenuExpanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { sortMenuExpanded = true }) {
+                            Text("Сортировка: ${chatSortMode.label}")
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false }
+                        ) {
+                            CharacterChatSortMode.values().forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(mode.label) },
+                                    onClick = {
+                                        viewModel.setChatSortMode(mode)
+                                        sortMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                     if (chats.isEmpty()) {
                         Text("В этом файле не найдены ID диалогов.")
                     } else {
@@ -212,6 +237,7 @@ fun CharacterExportScreen(
 private fun ColumnScope.CharacterMessageReader(
     chatId: String?,
     state: CharacterReaderState,
+    onPrevious: () -> Unit,
     onNext: () -> Unit
 ) {
     Text(chatId.orEmpty(), style = MaterialTheme.typography.labelSmall)
@@ -262,11 +288,18 @@ private fun ColumnScope.CharacterMessageReader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         OutlinedButton(
-            onClick = onNext,
-            enabled = message != null && state.currentPosition < state.totalMessages && !state.finished,
+            onClick = onPrevious,
+            enabled = message != null && state.currentPosition > 1,
             modifier = Modifier.weight(1f)
         ) {
-            Text(if (state.currentPosition >= state.totalMessages || state.finished) "Конец диалога" else "Следующее сообщение")
+            Text("← Предыдущее")
+        }
+        OutlinedButton(
+            onClick = onNext,
+            enabled = message != null && state.currentPosition < state.totalMessages,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("Следующее →")
         }
     }
 }

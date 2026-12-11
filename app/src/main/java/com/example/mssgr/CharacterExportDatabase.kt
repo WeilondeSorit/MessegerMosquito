@@ -189,6 +189,41 @@ class CharacterExportRepository(context: Context) {
         }
     }
 
+    /** Returns the previous message before [before], in chronological order. */
+    suspend fun getPreviousMessage(
+        exportId: String,
+        chatId: String,
+        before: CharacterExportMessage
+    ): CharacterExportMessage? = withContext(Dispatchers.IO) {
+        val sql = """
+            SELECT _id, chat_id, candidate_id, raw_content, create_time,
+                   timestamp_micros, image_relative_path
+            FROM messages
+            WHERE export_id = ? AND chat_id = ?
+              AND (timestamp_micros < ? OR (timestamp_micros = ? AND _id < ?))
+            ORDER BY timestamp_micros DESC, _id DESC
+            LIMIT 1
+        """.trimIndent()
+        val args = arrayOf(
+            exportId, chatId,
+            before.timestampMicros.toString(),
+            before.timestampMicros.toString(),
+            before.rowId.toString()
+        )
+        helper.readableDatabase.rawQuery(sql, args).use { cursor ->
+            if (!cursor.moveToFirst()) return@withContext null
+            CharacterExportMessage(
+                rowId = cursor.getLong(0),
+                chatId = cursor.getString(1),
+                candidateId = cursor.getString(2),
+                content = cursor.getString(3),
+                createdAt = cursor.getString(4),
+                timestampMicros = cursor.getLong(5),
+                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6)
+            )
+        }
+    }
+
     private fun insertJsonMessages(
         reader: JsonReader,
         db: SQLiteDatabase,
@@ -346,7 +381,7 @@ class CharacterExportRepository(context: Context) {
             )
             db.execSQL(
                 "CREATE INDEX idx_messages_export_chat_time " +
-                    "ON messages(export_id, chat_id, timestamp_micros, _id)"
+                        "ON messages(export_id, chat_id, timestamp_micros, _id)"
             )
         }
 

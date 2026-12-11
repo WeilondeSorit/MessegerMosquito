@@ -14,10 +14,6 @@ import com.example.mssgr.ui.theme.MssgrTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Включаем edge-to-edge осознанно и единообразно на всех версиях Android.
-        // Начиная с Android 15 (targetSdk 35) система и так рисует контент под системными
-        // панелями, поэтому без этого вызова и правильных отступов в Compose поле ввода
-        // и нижняя панель на некоторых устройствах оказывались за системными кнопками.
         enableEdgeToEdge()
         setContent {
             MssgrTheme {
@@ -48,7 +44,8 @@ fun ChatApp() {
             ConversationsScreen(
                 myLogin = myLogin,
                 onStartChat = { other -> currentScreen = Screen.Chat(other) },
-                onStartSsh = { params -> currentScreen = Screen.SshTerminal(params) }
+                onStartSsh = { params -> currentScreen = Screen.SshTerminal(params) },
+                onOpenCharacterArchive = { currentScreen = Screen.CharacterArchive }
             )
         }
         is Screen.Chat -> {
@@ -73,6 +70,9 @@ fun ChatApp() {
                 onBack = { currentScreen = Screen.Conversations }
             )
         }
+        Screen.CharacterArchive -> {
+            CharacterExportScreen(onBack = { currentScreen = Screen.Conversations })
+        }
     }
 }
 
@@ -81,5 +81,6 @@ sealed class Screen {
     object Conversations : Screen()
     data class Chat(val otherLogin: String) : Screen()
     data class Call(val otherLogin: String) : Screen()
-    data class SshTerminal(val params: SshConnectionParams) : Screen()  // новый экран
+    data class SshTerminal(val params: SshConnectionParams) : Screen()
+    object CharacterArchive : Screen()
 }
