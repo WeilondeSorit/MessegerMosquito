@@ -56,7 +56,6 @@ fun SshTerminalScreen(
                         Icon(Icons.Default.Close, contentDescription = "Закрыть")
                     }
                 },
-                // Без кнопки звонка
                 modifier = Modifier.neumorphicPressed(cornerRadius = NeumorphicShapes.medium)
             )
         }
@@ -135,7 +134,9 @@ fun SshTerminalScreen(
                     shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        disabledContainerColor = MaterialTheme.colorScheme.surface
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surface,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                     ),
                     elevation = null,
                     contentPadding = PaddingValues(0.dp)

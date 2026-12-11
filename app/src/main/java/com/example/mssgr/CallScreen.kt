@@ -145,7 +145,10 @@ fun CallScreen(
                             onClick = onEndCall,
                             modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surface
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surface,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                             ),
                             elevation = null
                         ) {
