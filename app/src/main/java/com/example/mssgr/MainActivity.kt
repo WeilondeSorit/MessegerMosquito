@@ -10,10 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.mssgr.ui.theme.MssgrTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -40,11 +47,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@Composable
+@androidx.compose.runtime.Composable
 fun ChatApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val chatViewModel: ChatViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val chatViewModel: ChatViewModel = viewModel()
     val authRepository = remember { AuthRepository(context.applicationContext) }
 
     var session by remember { mutableStateOf<AuthTokens?>(null) }
@@ -64,12 +71,17 @@ fun ChatApp() {
         restoringSession = false
     }
 
-    // Rotate refresh tokens well before the 15-minute JWT expiry. The server stores only
-    // the hash of each refresh token and invalidates the previous one atomically.
     LaunchedEffect(session?.refreshToken) {
         if (session == null) return@LaunchedEffect
         while (isActive) {
-            delay(TOKEN_REFRESH_INTERVAL_MS)
+            val accessExpired = session?.expiresAt?.let { it <= System.currentTimeMillis() / 1000L } == true
+            val serverDisconnected = chatViewModel.connectionState.value !is ConnectionState.Connected
+            val refreshDelay = when {
+                accessExpired -> 15_000L
+                serverDisconnected -> 60_000L
+                else -> TOKEN_REFRESH_INTERVAL_MS
+            }
+            delay(refreshDelay)
             val refreshed = authRepository.refreshSession(API_BASE_URL)
             if (refreshed != null) {
                 session = refreshed
@@ -80,8 +92,6 @@ fun ChatApp() {
                 authenticationError = "Сессия истекла. Войдите снова."
                 break
             }
-            // On temporary network failures the cached refresh token remains in storage;
-            // the next loop retries rather than discarding the user's session.
         }
     }
 
@@ -97,7 +107,11 @@ fun ChatApp() {
                     register = register
                 )
                 session = authenticated
-                chatViewModel.connect(authenticated.username, WEB_SOCKET_URL, authenticated.accessToken)
+                chatViewModel.connect(
+                    authenticated.username,
+                    WEB_SOCKET_URL,
+                    authenticated.accessToken
+                )
                 navigationStack.clear()
                 navigationStack.add(Screen.Conversations)
             } catch (exception: Exception) {
@@ -119,8 +133,6 @@ fun ChatApp() {
             }
             navigationStack.removeAt(navigationStack.lastIndex)
         } else if (navigationStack.lastOrNull() == Screen.Conversations) {
-            // Conversations is the authenticated root. Back exits the activity; it never
-            // pushes or reveals the login screen again.
             (context as? ComponentActivity)?.finish()
         }
     }
@@ -146,13 +158,16 @@ fun ChatApp() {
             myLogin = session?.username.orEmpty(),
             onStartChat = { navigateTo(Screen.Chat(it)) },
             onStartSsh = { navigateTo(Screen.SshTerminal(it)) },
-            onOpenCharacterArchive = { navigateTo(Screen.CharacterArchive) }
+            onOpenCharacterArchive = { navigateTo(Screen.CharacterArchive) },
+            onOpenLocalAi = { navigateTo(Screen.LocalAiHome) },
+            onOpenLocalAiChat = { navigateTo(Screen.LocalAiChat(it)) }
         )
         is Screen.Chat -> ChatScreen(
             myLogin = session?.username.orEmpty(),
             otherLogin = screen.otherLogin,
             onBack = ::navigateBack,
             onCall = { navigateTo(Screen.Call(screen.otherLogin)) },
+            onOpenAiChat = { navigateTo(Screen.LocalAiChat(it)) },
             viewModel = chatViewModel
         )
         is Screen.Call -> CallScreen(
@@ -165,7 +180,13 @@ fun ChatApp() {
             params = screen.params,
             onBack = ::navigateBack
         )
-        Screen.CharacterArchive -> CharacterExportScreen(
+        Screen.CharacterArchive -> CharacterExportScreen(onBack = ::navigateBack)
+        Screen.LocalAiHome -> LocalAiHomeScreen(
+            onBack = ::navigateBack,
+            onOpenChat = { navigateTo(Screen.LocalAiChat(it)) }
+        )
+        is Screen.LocalAiChat -> LocalAiChatScreen(
+            chatId = screen.id,
             onBack = ::navigateBack
         )
     }
@@ -178,4 +199,6 @@ sealed class Screen {
     data class Call(val otherLogin: String) : Screen()
     data class SshTerminal(val params: SshConnectionParams) : Screen()
     object CharacterArchive : Screen()
+    object LocalAiHome : Screen()
+    data class LocalAiChat(val id: String) : Screen()
 }

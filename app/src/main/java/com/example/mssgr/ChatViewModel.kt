@@ -16,16 +16,30 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import org.webrtc.IceCandidate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 data class ChatMessage(
     val from: String,
     val to: String,
     val text: String,
     val timestamp: Long,
-    val isMine: Boolean = false
+    val isMine: Boolean = false,
+    val serverId: Long = 0L
 )
 
-data class Conversation(val with: String, val lastMessage: String, val timestamp: Long)
+data class Conversation(
+    val with: String,
+    val lastMessage: String,
+    val timestamp: Long,
+    val messageCount: Int = 0,
+    val title: String? = null,
+    val lastOpenedAt: Long = 0L,
+    val readPosition: Int = -1,
+    val isHidden: Boolean = false,
+    val lastServerId: Long = 0L
+) {
+    val displayName: String get() = title?.takeIf { it.isNotBlank() } ?: with
+}
 
 sealed class ConnectionState {
     object Connecting : ConnectionState()
@@ -45,6 +59,7 @@ class ChatViewModel : ViewModel() {
     private val httpClient = OkHttpClient.Builder()
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
+    private val localStore = LocalMessageStore(App.instance)
 
     private var webSocket: WebSocket? = null
     private var username: String = ""
@@ -53,6 +68,9 @@ class ChatViewModel : ViewModel() {
     private var reconnectJob: Job? = null
     private var refreshJob: Job? = null
     private var authenticationRejected = false
+    @Volatile private var currentPeer: String? = null
+    @Volatile private var olderHistoryPeer: String? = null
+    private val olderHistoryExhausted = ConcurrentHashMap.newKeySet<String>()
 
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Connecting)
     val connectionState: StateFlow<ConnectionState> = _connectionState
@@ -75,6 +93,7 @@ class ChatViewModel : ViewModel() {
         webSocketUrl = url
         accessToken = token
         authenticationRejected = false
+        _conversations.value = localStore.loadConversations(login)
         openSocket()
     }
 
@@ -105,6 +124,10 @@ class ChatViewModel : ViewModel() {
                 authenticationRejected = false
                 _connectionState.value = ConnectionState.Connected
                 sendJson(JSONObject().put("type", "get_conversations"))
+                currentPeer?.let { peer ->
+                    requestHistory(peer)
+                    if (getReadPosition(peer) == 0) loadOlderMessages(peer)
+                }
 
                 refreshJob?.cancel()
                 refreshJob = viewModelScope.launch {
@@ -122,6 +145,7 @@ class ChatViewModel : ViewModel() {
             override fun onFailure(socket: WebSocket, throwable: Throwable, response: Response?) {
                 if (socket !== webSocket) return
                 refreshJob?.cancel()
+                olderHistoryPeer = null
                 val status = response?.code
                 _connectionState.value = ConnectionState.Error(
                     if (status != null) "Ошибка соединения с сервером ($status)."
@@ -137,8 +161,11 @@ class ChatViewModel : ViewModel() {
             override fun onClosed(socket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
                 refreshJob?.cancel()
+                olderHistoryPeer = null
                 _connectionState.value = ConnectionState.Error("Соединение закрыто: $reason")
-                if (code != 1000) scheduleReconnect()
+                // A clean server-side close is still a disconnection. Reconnect until the
+                // user leaves the app; onCleared cancels this viewModelScope automatically.
+                scheduleReconnect()
             }
         })
     }
@@ -157,22 +184,31 @@ class ChatViewModel : ViewModel() {
             when (json.optString("type")) {
                 "conversations" -> {
                     val list = json.getJSONArray("list")
-                    _conversations.value = buildList {
+                    val serverConversations = buildList {
                         for (index in 0 until list.length()) {
                             val item = list.getJSONObject(index)
                             add(
                                 Conversation(
                                     with = item.getString("with"),
                                     lastMessage = item.optString("last_message", ""),
-                                    timestamp = item.optLong("timestamp")
+                                    timestamp = item.optLong("timestamp"),
+                                    messageCount = item.optInt("message_count", 0),
+                                    lastServerId = item.optLong("last_message_id", 0L)
                                 )
                             )
                         }
                     }
+                    localStore.syncConversations(username, serverConversations)
+                    _conversations.value = localStore.loadConversations(username)
                 }
                 "messages" -> {
+                    val peer = json.optString("with", currentPeer.orEmpty())
+                    val historyMode = json.optString("mode", "newer")
+                    val isOlderResponse = historyMode == "older"
+                    val isInitialResponse = historyMode == "initial"
+                    if (isOlderResponse && olderHistoryPeer == peer) olderHistoryPeer = null
                     val list = json.getJSONArray("list")
-                    _messages.value = buildList {
+                    val incoming = buildList {
                         for (index in 0 until list.length()) {
                             val item = list.getJSONObject(index)
                             val from = item.getString("from")
@@ -182,21 +218,37 @@ class ChatViewModel : ViewModel() {
                                     to = item.getString("to"),
                                     text = item.getString("text"),
                                     timestamp = item.optLong("timestamp"),
-                                    isMine = from == username
+                                    isMine = from == username,
+                                    serverId = item.optLong("id", 0L)
                                 )
                             )
                         }
                     }
+                    localStore.saveMessages(username, peer, incoming)
+                    if (currentPeer == peer) {
+                        _messages.value = localStore.loadMessages(username, peer)
+                    }
+                    if ((isOlderResponse || isInitialResponse) && !json.optBoolean("has_older")) {
+                        olderHistoryExhausted.add(peer)
+                    }
+                    if (json.optBoolean("has_more") && currentPeer == peer) requestHistory(peer)
+                    _conversations.value = localStore.loadConversations(username)
                 }
                 "chat_message" -> {
                     val from = json.optString("from")
-                    _messages.value = _messages.value + ChatMessage(
+                    val to = json.optString("to")
+                    val peer = if (from == username) to else from
+                    val message = ChatMessage(
                         from = from,
-                        to = json.optString("to"),
+                        to = to,
                         text = json.optString("text"),
                         timestamp = json.optLong("timestamp"),
-                        isMine = from == username
+                        isMine = from == username,
+                        serverId = json.optLong("id", 0L)
                     )
+                    localStore.saveMessages(username, peer, listOf(message), updateSummary = true)
+                    if (currentPeer == peer) _messages.value = localStore.loadMessages(username, peer)
+                    _conversations.value = localStore.loadConversations(username)
                 }
                 "call_waiting" -> _callState.value = CallState.WaitingForOther
                 "call_started" -> startWebRtc(json.optString("with"))
@@ -218,11 +270,41 @@ class ChatViewModel : ViewModel() {
                     pendingIceCandidates.clear()
                     currentCallPartner = null
                 }
-                "error" -> _connectionState.value = ConnectionState.Error(json.optString("error", "Ошибка сервера."))
+                "error" -> {
+                    // A request-level error does not necessarily mean the WebSocket is offline.
+                    // Release an older-history request so it can be retried after reconnect.
+                    olderHistoryPeer = null
+                }
             }
         } catch (_: Exception) {
             // Ignore malformed server frames; valid frames continue to be processed.
         }
+    }
+
+    private fun requestHistory(peer: String) {
+        val afterId = localStore.lastServerMessageId(username, peer)
+        sendJson(
+            JSONObject()
+                .put("type", "get_messages")
+                .put("with", peer)
+                .put("after_id", afterId)
+                .put("limit", 500)
+        )
+    }
+
+    fun loadOlderMessages(peer: String) {
+        if (peer.isBlank() || _connectionState.value !is ConnectionState.Connected) return
+        if (olderHistoryPeer == peer || peer in olderHistoryExhausted) return
+        val beforeId = localStore.firstServerMessageId(username, peer)
+        if (beforeId <= 0L) return
+        olderHistoryPeer = peer
+        sendJson(
+            JSONObject()
+                .put("type", "get_messages")
+                .put("with", peer)
+                .put("before_id", beforeId)
+                .put("limit", 500)
+        )
     }
 
     private fun startWebRtc(partner: String) {
@@ -263,10 +345,43 @@ class ChatViewModel : ViewModel() {
     }
 
     fun loadMessagesWith(other: String) {
-        sendJson(JSONObject().put("type", "get_messages").put("with", other))
+        currentPeer = other
+        localStore.markOpened(username, other)
+        _conversations.value = localStore.loadConversations(username)
+        _messages.value = localStore.loadMessages(username, other)
+        if (_connectionState.value is ConnectionState.Connected) requestHistory(other)
+    }
+
+    fun getCachedMessages(other: String): List<ChatMessage> = localStore.loadMessages(username, other)
+
+    fun getReadPosition(other: String): Int =
+        localStore.loadConversations(username, includeHidden = true)
+            .firstOrNull { it.with == other }?.readPosition ?: -1
+
+    fun saveReadPosition(other: String, position: Int) {
+        localStore.saveReadPosition(username, other, position)
+        _conversations.value = localStore.loadConversations(username)
+    }
+
+    fun renameConversation(other: String, title: String) {
+        localStore.renameConversation(username, other, title)
+        _conversations.value = localStore.loadConversations(username)
+    }
+
+    fun deleteConversationFromList(other: String) {
+        localStore.hideConversation(username, other)
+        _conversations.value = localStore.loadConversations(username)
+    }
+
+    fun deleteSingleMessageChats(): Int {
+        val removed = localStore.hideSingleMessageConversations(username)
+        _conversations.value = localStore.loadConversations(username)
+        return removed
     }
 
     fun clearMessages() {
+        currentPeer = null
+        olderHistoryPeer = null
         _messages.value = emptyList()
     }
 

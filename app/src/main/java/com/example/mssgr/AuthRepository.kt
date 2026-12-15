@@ -35,7 +35,8 @@ class AuthRepository(context: Context) {
     )
 
     private val client = OkHttpClient.Builder()
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
@@ -107,7 +108,8 @@ class AuthRepository(context: Context) {
         val refresh = preferences.getString("refresh_token", null) ?: return null
         val username = preferences.getString("username", null) ?: return null
         val expiresAt = preferences.getLong("expires_at", 0L)
-        if (expiresAt <= System.currentTimeMillis() / 1000L) return null
+        // An expired access token must not hide a still-saved refresh token while offline.
+        // The account remains locally available; the websocket reconnects after refresh succeeds.
         return AuthTokens(access, refresh, username, expiresAt)
     }
 
