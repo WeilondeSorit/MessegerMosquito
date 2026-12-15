@@ -33,14 +33,17 @@ fun ConversationsScreen(
     onStartChat: (String) -> Unit,
     onStartSsh: (SshConnectionParams) -> Unit,
     onOpenCharacterArchive: () -> Unit,
+    onOpenCharacterChat: (String, String) -> Unit,
     onOpenLocalAi: () -> Unit,
     onOpenLocalAiChat: (String) -> Unit,
     viewModel: ChatViewModel = viewModel(),
-    aiViewModel: LocalAiViewModel = viewModel()
+    aiViewModel: LocalAiViewModel = viewModel(),
+    characterViewModel: CharacterExportViewModel = viewModel()
 ) {
     val conversations by viewModel.conversations.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
     val aiChats by aiViewModel.chats.collectAsState()
+    val characterRecentChats by characterViewModel.recentChats.collectAsState()
 
     var showNewChatDialog by remember { mutableStateOf(false) }
     var showDeveloperMenu by remember { mutableStateOf(false) }
@@ -55,31 +58,30 @@ fun ConversationsScreen(
     var sshPassword by remember { mutableStateOf("") }
     val context = LocalContext.current
 
-    val recentItems = remember(conversations, aiChats) {
+    val recentItems = remember(conversations, aiChats, characterRecentChats) {
         buildList {
             conversations.filter { it.lastOpenedAt > 0L && !it.isHidden }.forEach { chat ->
-                add(
-                    RecentChatItem(
-                        id = chat.with,
-                        title = chat.displayName,
-                        preview = chat.lastMessage,
-                        openedAt = chat.lastOpenedAt,
-                        isAi = false
-                    )
-                )
+                add(RecentChatItem(
+                    id = chat.with, title = chat.displayName, preview = chat.lastMessage,
+                    openedAt = chat.lastOpenedAt, type = RecentChatType.HUMAN
+                ))
             }
             aiChats.filter { it.lastOpenedAt > 0L }.forEach { chat ->
-                add(
-                    RecentChatItem(
-                        id = chat.id,
-                        title = chat.title,
-                        preview = chat.messages.lastOrNull()?.content ?: "Локальный AI-чат",
-                        openedAt = chat.lastOpenedAt,
-                        isAi = true
-                    )
-                )
+                add(RecentChatItem(
+                    id = chat.id, title = chat.title,
+                    preview = chat.messages.lastOrNull()?.content ?: "Локальный AI-чат",
+                    openedAt = chat.lastOpenedAt, type = RecentChatType.OLLAMA
+                ))
             }
-        }.sortedByDescending { it.openedAt }.take(8)
+            characterRecentChats.forEach { chat ->
+                add(RecentChatItem(
+                    id = chat.chatId, exportId = chat.exportId, title = chat.title,
+                    preview = chat.preview.ifBlank { "Архивный диалог Character.AI" },
+                    openedAt = chat.openedAt, type = RecentChatType.CHARACTER_AI,
+                    readPosition = chat.readPosition, messageCount = chat.messageCount
+                ))
+            }
+        }.sortedByDescending { it.openedAt }.take(12)
     }
 
     Scaffold(
@@ -135,12 +137,31 @@ fun ConversationsScreen(
                 item {
                     Text("Недавно открытые", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 4.dp))
                 }
-                items(recentItems, key = { "recent_${it.isAi}_${it.id}" }) { recent ->
+                items(recentItems, key = { "recent_${it.type}_${it.exportId.orEmpty()}_${it.id}" }) { recent ->
                     RecentChatRow(
                         item = recent,
                         onClick = {
-                            if (recent.isAi) onOpenLocalAiChat(recent.id)
-                            else onStartChat(recent.id)
+                            when (recent.type) {
+                                RecentChatType.HUMAN -> onStartChat(recent.id)
+                                RecentChatType.OLLAMA -> onOpenLocalAiChat(recent.id)
+                                RecentChatType.CHARACTER_AI -> recent.exportId?.let { exportId ->
+                                    onOpenCharacterChat(exportId, recent.id)
+                                }
+                            }
+                        },
+                        onRename = { newTitle ->
+                            when (recent.type) {
+                                RecentChatType.HUMAN -> viewModel.renameConversation(recent.id, newTitle)
+                                RecentChatType.OLLAMA -> aiChats.firstOrNull { it.id == recent.id }?.let { aiViewModel.updateChat(it.copy(title = newTitle)) }
+                                RecentChatType.CHARACTER_AI -> recent.exportId?.let { characterViewModel.renameChat(it, recent.id, newTitle) }
+                            }
+                        },
+                        onDelete = {
+                            when (recent.type) {
+                                RecentChatType.HUMAN -> viewModel.deleteConversationFromList(recent.id)
+                                RecentChatType.OLLAMA -> aiViewModel.deleteChat(recent.id)
+                                RecentChatType.CHARACTER_AI -> recent.exportId?.let { characterViewModel.deleteChat(it, recent.id) }
+                            }
                         }
                     )
                 }
@@ -175,13 +196,15 @@ fun ConversationsScreen(
         AlertDialog(
             onDismissRequest = { showBulkDeleteDialog = false },
             title = { Text("Удалить короткие чаты?") },
-            text = { Text("Из списка будут скрыты обычные и AI-чаты, в которых ровно одно сообщение. История на сервере не удаляется.") },
+            text = { Text("Будут скрыты из недавних обычные и Ollama-чаты с одним сообщением, а также удалены односообщенческие диалоги из локального архива Character.AI.") },
             confirmButton = {
                 TextButton(onClick = {
                     val human = viewModel.deleteSingleMessageChats()
                     val ai = aiViewModel.deleteSingleMessageChats()
+                    characterViewModel.deleteSingleMessageChats(null) { archived ->
+                        Toast.makeText(context, "Очищено коротких чатов: ${human + ai + archived}", Toast.LENGTH_SHORT).show()
+                    }
                     showBulkDeleteDialog = false
-                    Toast.makeText(context, "Скрыто чатов: ${human + ai}", Toast.LENGTH_SHORT).show()
                 }) { Text("Удалить") }
             },
             dismissButton = { TextButton(onClick = { showBulkDeleteDialog = false }) { Text("Отмена") } }
@@ -259,28 +282,104 @@ private fun OfflineBanner(text: String) {
     }
 }
 
+private enum class RecentChatType { HUMAN, OLLAMA, CHARACTER_AI }
+
 private data class RecentChatItem(
     val id: String,
     val title: String,
     val preview: String,
     val openedAt: Long,
-    val isAi: Boolean
+    val type: RecentChatType,
+    val exportId: String? = null,
+    val readPosition: Int? = null,
+    val messageCount: Long? = null
 )
 
 @Composable
-private fun RecentChatRow(item: RecentChatItem, onClick: () -> Unit) {
+private fun RecentChatRow(
+    item: RecentChatItem,
+    onClick: () -> Unit,
+    onRename: (String) -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    var renameDialog by remember { mutableStateOf(false) }
+    var deleteDialog by remember { mutableStateOf(false) }
+    var newTitle by remember(item.title) { mutableStateOf(item.title) }
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
+        modifier = Modifier.fillMaxWidth().neumorphicElevated(cornerRadius = NeumorphicShapes.medium),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                Text(if (item.isAi) "AI" else "Чат", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(item.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Text(
+                        when (item.type) {
+                            RecentChatType.HUMAN -> "ЧЕЛОВЕК"
+                            RecentChatType.OLLAMA -> "OLLAMA"
+                            RecentChatType.CHARACTER_AI -> "CHARACTER.AI"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(item.preview, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                if (item.type == RecentChatType.CHARACTER_AI && (item.readPosition ?: 0) > 0) {
+                    Text(
+                        "Прочитано: ${item.readPosition} из ${item.messageCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Text(formatConversationTime(item.openedAt / 1000L), style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.End))
             }
-            Text(item.preview, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            Text(formatConversationTime(item.openedAt / 1000L), style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.End))
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Действия с чатом")
+                }
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(text = { Text("Переименовать") }, onClick = { menuExpanded = false; renameDialog = true })
+                    DropdownMenuItem(
+                        text = { Text(if (item.type == RecentChatType.HUMAN) "Удалить из списка" else "Удалить чат") },
+                        onClick = { menuExpanded = false; deleteDialog = true }
+                    )
+                }
+            }
         }
+    }
+    if (renameDialog) {
+        AlertDialog(
+            onDismissRequest = { renameDialog = false },
+            title = { Text("Название чата") },
+            text = {
+                OutlinedTextField(value = newTitle, onValueChange = { newTitle = it }, label = { Text("Имя чата") }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = { onRename(newTitle.trim()); renameDialog = false }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { renameDialog = false }) { Text("Отмена") } }
+        )
+    }
+    if (deleteDialog) {
+        AlertDialog(
+            onDismissRequest = { deleteDialog = false },
+            title = { Text("Удалить чат?") },
+            text = {
+                Text(when (item.type) {
+                    RecentChatType.HUMAN -> "Диалог будет скрыт из списка этого устройства. История на сервере останется."
+                    RecentChatType.OLLAMA -> "Локальная история этого AI-чата будет удалена с устройства."
+                    RecentChatType.CHARACTER_AI -> "Все сообщения этого диалога будут удалены из локального архива Character.AI."
+                })
+            },
+            confirmButton = {
+                TextButton(onClick = { onDelete(); deleteDialog = false }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { deleteDialog = false }) { Text("Отмена") } }
+        )
     }
 }
 
@@ -306,6 +405,7 @@ fun ConversationItem(
         ) {
             Column(Modifier.weight(1f).clickable(onClick = onClick).padding(vertical = 4.dp)) {
                 Text(conversation.displayName, style = MaterialTheme.typography.titleMedium)
+                Text("ЧЕЛОВЕК", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 if (conversation.title != null) Text(conversation.with, style = MaterialTheme.typography.labelSmall)
                 Text(conversation.lastMessage, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(

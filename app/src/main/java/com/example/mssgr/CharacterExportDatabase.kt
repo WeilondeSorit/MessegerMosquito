@@ -29,7 +29,21 @@ data class CharacterChatInfo(
     val chatId: String,
     val messageCount: Long,
     val firstTimestampMicros: Long,
-    val lastTimestampMicros: Long
+    val lastTimestampMicros: Long,
+    val title: String = chatId,
+    val readPosition: Int = 0,
+    val lastOpenedAt: Long = 0L
+)
+
+data class CharacterRecentChat(
+    val exportId: String,
+    val chatId: String,
+    val title: String,
+    val exportName: String,
+    val messageCount: Long,
+    val preview: String,
+    val openedAt: Long,
+    val readPosition: Int
 )
 
 /** A single Character.AI export message, in chronological order. */
@@ -40,7 +54,8 @@ data class CharacterExportMessage(
     val content: String,
     val createdAt: String,
     val timestampMicros: Long,
-    val imageRelativePath: String?
+    val imageRelativePath: String?,
+    val isHuman: Boolean?
 )
 
 /**
@@ -116,13 +131,17 @@ class CharacterExportRepository(context: Context) {
     suspend fun getChats(exportId: String): List<CharacterChatInfo> = withContext(Dispatchers.IO) {
         val result = mutableListOf<CharacterChatInfo>()
         val sql = """
-            SELECT chat_id, COUNT(*) AS message_count,
-                   MIN(timestamp_micros) AS first_timestamp,
-                   MAX(timestamp_micros) AS last_timestamp
-            FROM messages
-            WHERE export_id = ?
-            GROUP BY chat_id
-            ORDER BY first_timestamp ASC, chat_id ASC
+            SELECT m.chat_id, COUNT(*) AS message_count,
+                   MIN(m.timestamp_micros) AS first_timestamp,
+                   MAX(m.timestamp_micros) AS last_timestamp,
+                   COALESCE(NULLIF(s.title, ''), m.chat_id) AS display_title,
+                   COALESCE(s.read_position, 0), COALESCE(s.last_opened_at, 0)
+            FROM messages m
+            LEFT JOIN character_chat_state s
+              ON s.export_id = m.export_id AND s.chat_id = m.chat_id
+            WHERE m.export_id = ? AND COALESCE(s.hidden, 0) = 0
+            GROUP BY m.chat_id
+            ORDER BY first_timestamp ASC, m.chat_id ASC
         """.trimIndent()
         helper.readableDatabase.rawQuery(sql, arrayOf(exportId)).use { cursor ->
             while (cursor.moveToNext()) {
@@ -130,7 +149,167 @@ class CharacterExportRepository(context: Context) {
                     chatId = cursor.getString(0),
                     messageCount = cursor.getLong(1),
                     firstTimestampMicros = cursor.getLong(2),
-                    lastTimestampMicros = cursor.getLong(3)
+                    lastTimestampMicros = cursor.getLong(3),
+                    title = cursor.getString(4),
+                    readPosition = cursor.getInt(5),
+                    lastOpenedAt = cursor.getLong(6)
+                )
+            }
+        }
+        result
+    }
+
+    /** Character.AI archive conversations that have been opened at least once. */
+    suspend fun getRecentChats(): List<CharacterRecentChat> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<CharacterRecentChat>()
+        val sql = """
+            SELECT m.export_id, m.chat_id,
+                   COALESCE(NULLIF(s.title, ''), m.chat_id), e.display_name,
+                   COUNT(m._id),
+                   COALESCE((SELECT preview.raw_content FROM messages preview
+                     WHERE preview.export_id=m.export_id AND preview.chat_id=m.chat_id
+                     ORDER BY preview.timestamp_micros DESC, preview._id DESC LIMIT 1), ''),
+                   COALESCE(s.last_opened_at, 0), COALESCE(s.read_position, 0)
+            FROM messages m
+            JOIN exports e ON e.id = m.export_id
+            JOIN character_chat_state s
+              ON s.export_id = m.export_id AND s.chat_id = m.chat_id
+            WHERE s.hidden = 0 AND s.last_opened_at > 0
+            GROUP BY m.export_id, m.chat_id
+            ORDER BY s.last_opened_at DESC
+            LIMIT 40
+        """.trimIndent()
+        helper.readableDatabase.rawQuery(sql, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += CharacterRecentChat(
+                    exportId = cursor.getString(0),
+                    chatId = cursor.getString(1),
+                    title = cursor.getString(2),
+                    exportName = cursor.getString(3),
+                    messageCount = cursor.getLong(4),
+                    preview = cursor.getString(5),
+                    openedAt = cursor.getLong(6),
+                    readPosition = cursor.getInt(7)
+                )
+            }
+        }
+        result
+    }
+
+    suspend fun markChatOpened(exportId: String, chatId: String) = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        ensureChatState(db, exportId, chatId)
+        db.update(
+            "character_chat_state",
+            ContentValues().apply { put("last_opened_at", System.currentTimeMillis()) },
+            "export_id=? AND chat_id=?",
+            arrayOf(exportId, chatId)
+        )
+    }
+
+    suspend fun saveReadPosition(exportId: String, chatId: String, position: Int) = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        ensureChatState(db, exportId, chatId)
+        db.update(
+            "character_chat_state",
+            ContentValues().apply { put("read_position", position.coerceAtLeast(1)) },
+            "export_id=? AND chat_id=?",
+            arrayOf(exportId, chatId)
+        )
+    }
+
+    suspend fun renameChat(exportId: String, chatId: String, title: String) = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        ensureChatState(db, exportId, chatId)
+        db.update(
+            "character_chat_state",
+            ContentValues().apply { put("title", title.trim()) },
+            "export_id=? AND chat_id=?",
+            arrayOf(exportId, chatId)
+        )
+    }
+
+    suspend fun deleteChat(exportId: String, chatId: String) = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("messages", "export_id=? AND chat_id=?", arrayOf(exportId, chatId))
+            db.delete("character_chat_state", "export_id=? AND chat_id=?", arrayOf(exportId, chatId))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    suspend fun deleteSingleMessageChats(exportId: String? = null): Int = withContext(Dispatchers.IO) {
+        val db = helper.writableDatabase
+        val ids = mutableListOf<Pair<String, String>>()
+        val sql = if (exportId == null) {
+            "SELECT export_id, chat_id FROM messages GROUP BY export_id, chat_id HAVING COUNT(*) = 1"
+        } else {
+            "SELECT export_id, chat_id FROM messages WHERE export_id=? GROUP BY export_id, chat_id HAVING COUNT(*) = 1"
+        }
+        db.rawQuery(sql, if (exportId == null) null else arrayOf(exportId)).use { cursor ->
+            while (cursor.moveToNext()) ids += cursor.getString(0) to cursor.getString(1)
+        }
+        db.beginTransaction()
+        try {
+            ids.forEach { (id, chat) ->
+                db.delete("messages", "export_id=? AND chat_id=?", arrayOf(id, chat))
+                db.delete("character_chat_state", "export_id=? AND chat_id=?", arrayOf(id, chat))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        ids.size
+    }
+
+    suspend fun getMessageAtPosition(
+        exportId: String,
+        chatId: String,
+        position: Int
+    ): CharacterExportMessage? = withContext(Dispatchers.IO) {
+        if (position <= 0) return@withContext null
+        val sql = """
+            SELECT _id, chat_id, candidate_id, raw_content, create_time,
+                   timestamp_micros, image_relative_path, is_human
+            FROM messages WHERE export_id=? AND chat_id=?
+            ORDER BY timestamp_micros ASC, _id ASC LIMIT 1 OFFSET ?
+        """.trimIndent()
+        helper.readableDatabase.rawQuery(sql, arrayOf(exportId, chatId, (position - 1).toString())).use { cursor ->
+            if (!cursor.moveToFirst()) return@withContext null
+            CharacterExportMessage(
+                rowId = cursor.getLong(0), chatId = cursor.getString(1),
+                candidateId = cursor.getString(2), content = cursor.getString(3),
+                createdAt = cursor.getString(4), timestampMicros = cursor.getLong(5),
+                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
+                isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
+            )
+        }
+    }
+
+    suspend fun getMessagesThroughPosition(
+        exportId: String,
+        chatId: String,
+        position: Int
+    ): List<CharacterExportMessage> = withContext(Dispatchers.IO) {
+        if (position <= 0) return@withContext emptyList()
+        val result = mutableListOf<CharacterExportMessage>()
+        val sql = """
+            SELECT _id, chat_id, candidate_id, raw_content, create_time,
+                   timestamp_micros, image_relative_path, is_human
+            FROM messages WHERE export_id=? AND chat_id=?
+            ORDER BY timestamp_micros ASC, _id ASC LIMIT ?
+        """.trimIndent()
+        helper.readableDatabase.rawQuery(sql, arrayOf(exportId, chatId, position.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += CharacterExportMessage(
+                    rowId = cursor.getLong(0), chatId = cursor.getString(1),
+                    candidateId = cursor.getString(2), content = cursor.getString(3),
+                    createdAt = cursor.getString(4), timestampMicros = cursor.getLong(5),
+                    imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
+                    isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
                 )
             }
         }
@@ -146,7 +325,7 @@ class CharacterExportRepository(context: Context) {
         val sql = if (after == null) {
             """
                 SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                       timestamp_micros, image_relative_path
+                       timestamp_micros, image_relative_path, is_human
                 FROM messages
                 WHERE export_id = ? AND chat_id = ?
                 ORDER BY timestamp_micros ASC, _id ASC
@@ -155,7 +334,7 @@ class CharacterExportRepository(context: Context) {
         } else {
             """
                 SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                       timestamp_micros, image_relative_path
+                       timestamp_micros, image_relative_path, is_human
                 FROM messages
                 WHERE export_id = ? AND chat_id = ?
                   AND (timestamp_micros > ? OR (timestamp_micros = ? AND _id > ?))
@@ -184,7 +363,8 @@ class CharacterExportRepository(context: Context) {
                 content = cursor.getString(3),
                 createdAt = cursor.getString(4),
                 timestampMicros = cursor.getLong(5),
-                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6)
+                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
+                isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
             )
         }
     }
@@ -197,7 +377,7 @@ class CharacterExportRepository(context: Context) {
     ): CharacterExportMessage? = withContext(Dispatchers.IO) {
         val sql = """
             SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                   timestamp_micros, image_relative_path
+                   timestamp_micros, image_relative_path, is_human
             FROM messages
             WHERE export_id = ? AND chat_id = ?
               AND (timestamp_micros < ? OR (timestamp_micros = ? AND _id < ?))
@@ -219,9 +399,22 @@ class CharacterExportRepository(context: Context) {
                 content = cursor.getString(3),
                 createdAt = cursor.getString(4),
                 timestampMicros = cursor.getLong(5),
-                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6)
+                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
+                isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
             )
         }
+    }
+
+    private fun ensureChatState(db: SQLiteDatabase, exportId: String, chatId: String) {
+        db.insertWithOnConflict(
+            "character_chat_state", null,
+            ContentValues().apply {
+                put("export_id", exportId)
+                put("chat_id", chatId)
+                put("title", chatId)
+            },
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
     }
 
     private fun insertJsonMessages(
@@ -312,7 +505,13 @@ class CharacterExportRepository(context: Context) {
             put("export_id", exportId)
             put("chat_id", chatId)
             put("candidate_id", fields["candidate_id"].orEmpty())
-            put("raw_content", fields["raw_content"].orEmpty())
+            val messageText = fields["text"]?.takeIf { it.isNotBlank() }
+                ?: fields["content"]?.takeIf { it.isNotBlank() }
+                ?: fields["raw_content"].orEmpty()
+            put("raw_content", messageText)
+            val humanFlag = fields["is_human"] ?: fields["is_user"]
+            if (humanFlag != null) put("is_human", if (humanFlag.equals("true", ignoreCase = true) || humanFlag == "1") 1 else 0)
+            else putNull("is_human")
             put("create_time", createdAt)
             put("timestamp_micros", parseTimestampMicros(createdAt))
             if (imagePath == null) putNull("image_relative_path") else put("image_relative_path", imagePath)
@@ -376,6 +575,7 @@ class CharacterExportRepository(context: Context) {
                     create_time TEXT NOT NULL,
                     timestamp_micros INTEGER NOT NULL,
                     image_relative_path TEXT,
+                    is_human INTEGER,
                     FOREIGN KEY(export_id) REFERENCES exports(id) ON DELETE CASCADE
                 )""".trimIndent()
             )
@@ -383,14 +583,32 @@ class CharacterExportRepository(context: Context) {
                 "CREATE INDEX idx_messages_export_chat_time " +
                         "ON messages(export_id, chat_id, timestamp_micros, _id)"
             )
+            createChatStateTable(db)
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            // No released schema migrations yet. Future versions should migrate, not drop data.
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN is_human INTEGER")
+                createChatStateTable(db)
+            }
+        }
+
+        private fun createChatStateTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS character_chat_state (
+                    export_id TEXT NOT NULL,
+                    chat_id TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    read_position INTEGER NOT NULL DEFAULT 0,
+                    last_opened_at INTEGER NOT NULL DEFAULT 0,
+                    hidden INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(export_id, chat_id)
+                )""".trimIndent()
+            )
         }
 
         companion object {
-            private const val DATABASE_VERSION = 1
+            private const val DATABASE_VERSION = 2
         }
     }
 

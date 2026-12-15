@@ -82,23 +82,37 @@ class LocalAiViewModel(application: Application) : AndroidViewModel(application)
         return before - _chats.value.size
     }
 
-    fun createChatFromHistory(title: String, model: String, history: List<ChatMessage>): String? {
-        if (title.isBlank() || model.isBlank()) return null
+    /** Creates a separate Ollama conversation from a Character.AI archive reader position. */
+    fun createChatFromCharacterHistory(
+        title: String,
+        model: String,
+        history: List<CharacterExportMessage>
+    ): String? {
+        if (title.isBlank() || model.isBlank() || history.isEmpty()) return null
         val now = System.currentTimeMillis()
-        val imported = history.map { message ->
+        val imported = history.mapIndexedNotNull { index, message ->
+            val content = message.content.trim()
+            if (content.isEmpty()) return@mapIndexedNotNull null
+            val role = when (message.isHuman) {
+                true -> "user"
+                false -> "assistant"
+                null -> if (index % 2 == 0) "user" else "assistant"
+            }
             LocalAiMessage(
-                role = if (message.isMine) "user" else "assistant",
-                content = message.text,
-                timestamp = message.timestamp * 1000L
+                role = role,
+                content = content,
+                timestamp = (message.timestampMicros / 1_000L).takeIf { it > 0L } ?: now
             )
         }
+        if (imported.isEmpty()) return null
         val chat = LocalAiChat(
             title = title.trim(),
             model = model.trim(),
+            systemPrompt = "Continue this imported Character.AI conversation as the character (assistant). Preserve the character's established voice, personality and context. Only write the character's side of the dialogue. Never impersonate the user. Continue naturally from the last message.",
             messages = imported,
             updatedAt = now,
             lastOpenedAt = now,
-            readPosition = imported.lastIndex.coerceAtLeast(0)
+            readPosition = imported.lastIndex
         )
         replaceChats(listOf(chat) + _chats.value)
         return chat.id

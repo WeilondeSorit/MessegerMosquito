@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,19 +34,13 @@ fun ChatScreen(
     otherLogin: String,
     onBack: () -> Unit,
     onCall: () -> Unit,
-    onOpenAiChat: (String) -> Unit,
-    viewModel: ChatViewModel = viewModel(),
-    aiViewModel: LocalAiViewModel = viewModel()
+    viewModel: ChatViewModel = viewModel()
 ) {
     val messages by viewModel.messages.collectAsState()
     val conversations by viewModel.conversations.collectAsState()
     val connectionState by viewModel.connectionState.collectAsState()
-    val models by aiViewModel.models.collectAsState()
-    val aiError by aiViewModel.error.collectAsState()
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
-    var showContinueDialog by remember { mutableStateOf(false) }
-    var selectedModel by remember { mutableStateOf("") }
     val chatTitle = conversations.firstOrNull { it.with == otherLogin }?.displayName ?: otherLogin
 
     var restoredReadPosition by remember(otherLogin) { mutableStateOf(false) }
@@ -79,10 +72,6 @@ fun ChatScreen(
             }
     }
 
-    LaunchedEffect(showContinueDialog) {
-        if (showContinueDialog) aiViewModel.refreshModels()
-    }
-
     DisposableEffect(Unit) {
         onDispose { viewModel.clearMessages() }
     }
@@ -98,12 +87,6 @@ fun ChatScreen(
                     ) { Text("<", color = MaterialTheme.colorScheme.primary) }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { showContinueDialog = true },
-                        modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
-                    ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = "Продолжить с помощью ИИ", tint = MaterialTheme.colorScheme.primary)
-                    }
                     IconButton(
                         onClick = onCall,
                         modifier = Modifier.neumorphicElevated(cornerRadius = NeumorphicShapes.medium)
@@ -195,56 +178,7 @@ fun ChatScreen(
         }
     }
 
-    if (showContinueDialog) {
-        AlertDialog(
-            onDismissRequest = { showContinueDialog = false },
-            title = { Text("Продолжить чат с ИИ") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("В модель будет передана история до сообщения, которое сейчас находится в верхней части экрана.")
-                    if (models.isEmpty()) {
-                        Text("Модели Ollama не получены. Проверь подключение в настройках локальных персонажей.")
-                    } else {
-                        var expanded by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (selectedModel.isBlank()) "Выбрать модель" else selectedModel)
-                            }
-                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                models.forEach { model ->
-                                    DropdownMenuItem(
-                                        text = { Text(model) },
-                                        onClick = { selectedModel = model; expanded = false }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    aiError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text("Сообщений в передаваемой истории: ${(listState.firstVisibleItemIndex + 1).coerceAtMost(messages.size)}")
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = models.isNotEmpty() && selectedModel.isNotBlank() && messages.isNotEmpty(),
-                    onClick = {
-                        val end = (listState.firstVisibleItemIndex + 1).coerceIn(1, messages.size)
-                        val history = messages.take(end)
-                        val id = aiViewModel.createChatFromHistory(
-                            title = "Продолжение: $chatTitle",
-                            model = selectedModel,
-                            history = history
-                        )
-                        showContinueDialog = false
-                        if (id != null) onOpenAiChat(id)
-                    }
-                ) { Text("Создать AI-чат") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showContinueDialog = false }) { Text("Отмена") }
-            }
-        )
-    }
+
 }
 
 @Composable

@@ -159,6 +159,7 @@ fun ChatApp() {
             onStartChat = { navigateTo(Screen.Chat(it)) },
             onStartSsh = { navigateTo(Screen.SshTerminal(it)) },
             onOpenCharacterArchive = { navigateTo(Screen.CharacterArchive) },
+            onOpenCharacterChat = { exportId, chatId -> navigateTo(Screen.CharacterArchiveChat(exportId, chatId)) },
             onOpenLocalAi = { navigateTo(Screen.LocalAiHome) },
             onOpenLocalAiChat = { navigateTo(Screen.LocalAiChat(it)) }
         )
@@ -167,7 +168,6 @@ fun ChatApp() {
             otherLogin = screen.otherLogin,
             onBack = ::navigateBack,
             onCall = { navigateTo(Screen.Call(screen.otherLogin)) },
-            onOpenAiChat = { navigateTo(Screen.LocalAiChat(it)) },
             viewModel = chatViewModel
         )
         is Screen.Call -> CallScreen(
@@ -180,7 +180,16 @@ fun ChatApp() {
             params = screen.params,
             onBack = ::navigateBack
         )
-        Screen.CharacterArchive -> CharacterExportScreen(onBack = ::navigateBack)
+        Screen.CharacterArchive -> CharacterExportScreen(
+            onBack = ::navigateBack,
+            onOpenAiChat = { navigateTo(Screen.LocalAiChat(it)) }
+        )
+        is Screen.CharacterArchiveChat -> CharacterExportScreen(
+            onBack = ::navigateBack,
+            initialExportId = screen.exportId,
+            initialChatId = screen.chatId,
+            onOpenAiChat = { navigateTo(Screen.LocalAiChat(it)) }
+        )
         Screen.LocalAiHome -> LocalAiHomeScreen(
             onBack = ::navigateBack,
             onOpenChat = { navigateTo(Screen.LocalAiChat(it)) }
@@ -199,6 +208,7 @@ sealed class Screen {
     data class Call(val otherLogin: String) : Screen()
     data class SshTerminal(val params: SshConnectionParams) : Screen()
     object CharacterArchive : Screen()
+    data class CharacterArchiveChat(val exportId: String, val chatId: String) : Screen()
     object LocalAiHome : Screen()
     data class LocalAiChat(val id: String) : Screen()
 }
