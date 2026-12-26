@@ -2,12 +2,14 @@ package com.example.mssgr
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Call
 import okhttp3.Callback
@@ -26,6 +28,7 @@ data class LocalAiChat(
     val title: String,
     val model: String,
     val systemPrompt: String = "",
+    val userDescriptionId: String? = null,
     val think: Boolean = false,
     val temperature: Double = 0.8,
     val contextLength: Int = 8192,
@@ -41,20 +44,28 @@ data class LocalAiMessage(
     val timestamp: Long = System.currentTimeMillis()
 )
 
-class LocalAiStore(context: Context) {
-    private val prefs = context.getSharedPreferences("local_ai_chats", Context.MODE_PRIVATE)
+class LocalAiStore(context: Context, private val suffix: String) {
+    private val prefs = context.getSharedPreferences("local_ai_chats$suffix", Context.MODE_PRIVATE)
 
-    fun load(): List<LocalAiChat> = runCatching {
-        val json = prefs.getString("chats", "[]") ?: "[]"
+    suspend fun readSnapshot() = withContext(writerDispatcher) {
+        load() to loadDescriptions()
+    }
+
+    private fun load(): List<LocalAiChat> {
+        val encrypted = prefs.getString("encrypted_chats", null)
+        val json = if (encrypted != null) TranscriptCipher.decrypt(encrypted, "chats$suffix")
+            else prefs.getString("chats", null) ?: return emptyList()
         val array = JSONArray(json)
-        (0 until array.length()).map { index ->
+        val chats = (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
             val messages = item.optJSONArray("messages") ?: JSONArray()
+            val id = item.optString("id").ifBlank { UUID.randomUUID().toString() }
             LocalAiChat(
-                id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                id = id,
                 title = item.optString("title", "Персонаж"),
                 model = item.optString("model"),
                 systemPrompt = item.optString("systemPrompt"),
+                userDescriptionId = item.optString("userDescriptionId").ifBlank { null },
                 think = item.optBoolean("think", false),
                 temperature = item.optDouble("temperature", 0.8),
                 contextLength = item.optInt("contextLength", 8192),
@@ -68,12 +79,26 @@ class LocalAiStore(context: Context) {
                 },
                 updatedAt = item.optLong("updatedAt", System.currentTimeMillis()),
                 lastOpenedAt = item.optLong("lastOpenedAt", 0L),
-                readPosition = item.optInt("readPosition", -1).coerceAtLeast(-1)
+                readPosition = positions.getInt(id, item.optInt("readPosition", -1)).coerceAtLeast(-1)
             )
         }.sortedByDescending { it.updatedAt }
-    }.getOrDefault(emptyList())
+        if (encrypted == null) save(chats)
+        return chats
+    }
 
-    fun save(chats: List<LocalAiChat>) {
+    private val positions = context.getSharedPreferences("ai_positions$suffix", Context.MODE_PRIVATE)
+
+    fun savePosition(id: String, position: Int) {
+        positions.edit().putInt(id, position).apply()
+    }
+
+    // Serialize immutable snapshots in order, even when leaving the activity.
+    companion object {
+        private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val writerDispatcher = writer.asCoroutineDispatcher()
+    }
+
+    fun save(chats: List<LocalAiChat>) = writer.execute {
         val array = JSONArray()
         chats.forEach { chat ->
             val messages = JSONArray()
@@ -91,6 +116,7 @@ class LocalAiStore(context: Context) {
                     .put("title", chat.title)
                     .put("model", chat.model)
                     .put("systemPrompt", chat.systemPrompt)
+                    .put("userDescriptionId", chat.userDescriptionId)
                     .put("think", chat.think)
                     .put("temperature", chat.temperature)
                     .put("contextLength", chat.contextLength)
@@ -100,7 +126,27 @@ class LocalAiStore(context: Context) {
                     .put("readPosition", chat.readPosition)
             )
         }
-        prefs.edit().putString("chats", array.toString()).apply()
+        prefs.edit()
+            .putString("encrypted_chats", TranscriptCipher.encrypt(array.toString(), "chats$suffix"))
+            .remove("chats").apply()
+    }
+
+    fun loadDescriptions(): List<UserDescription> {
+        val raw = prefs.getString("descriptions", null) ?: return emptyList()
+        val array = JSONArray(TranscriptCipher.decrypt(raw, "descriptions$suffix"))
+        return List(array.length()) { index ->
+            val item = array.getJSONObject(index)
+            UserDescription(item.getString("name"), item.getString("text"), item.getString("id"))
+        }
+    }
+
+    fun saveDescriptions(profiles: List<UserDescription>) = writer.execute {
+        val array = JSONArray()
+        profiles.forEach {
+            array.put(JSONObject().put("id", it.id).put("name", it.name).put("text", it.text))
+        }
+        val value = TranscriptCipher.encrypt(array.toString(), "descriptions$suffix")
+        prefs.edit().putString("descriptions", value).apply()
     }
 
     fun baseUrl(): String = prefs.getString(
@@ -113,8 +159,17 @@ class LocalAiStore(context: Context) {
     }
 }
 
+internal fun isValidEndpoint(url: String, allowHttp: Boolean): Boolean = runCatching {
+    val endpoint = java.net.URI(url.trim())
+    (endpoint.scheme == "https" || (allowHttp && endpoint.scheme == "http")) &&
+        endpoint.host != null && endpoint.rawUserInfo == null &&
+        endpoint.rawQuery == null && endpoint.rawFragment == null &&
+        (endpoint.port == -1 || endpoint.port in 1..65535)
+}.getOrDefault(false)
+
 class OllamaClient {
     private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.MINUTES)
         .build()
@@ -146,14 +201,15 @@ class OllamaClient {
         baseUrl: String,
         chat: LocalAiChat,
         history: List<LocalAiMessage>,
-        userText: String
+        userText: String,
+        systemPrompt: String = chat.systemPrompt
     ): Flow<String> = callbackFlow {
         val messages = JSONArray()
-        if (chat.systemPrompt.isNotBlank()) {
+        if (systemPrompt.isNotBlank()) {
             messages.put(
                 JSONObject()
                     .put("role", "system")
-                    .put("content", chat.systemPrompt)
+                    .put("content", systemPrompt)
             )
         }
         history.forEach { message ->
@@ -214,7 +270,8 @@ class OllamaClient {
                                 .orEmpty()
 
                             if (content.isNotEmpty()) {
-                                val result = trySend(content)
+                                // Slow consumers should pause this OkHttp worker, not truncate a reply.
+                                val result = trySendBlocking(content)
                                 if (result.isFailure) {
                                     call.cancel()
                                     break

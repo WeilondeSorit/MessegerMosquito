@@ -19,10 +19,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.key
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.MoreVert
@@ -40,10 +44,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,8 +72,8 @@ fun CharacterExportScreen(
     initialExportId: String? = null,
     initialChatId: String? = null,
     onOpenAiChat: (String) -> Unit = {},
-    viewModel: CharacterExportViewModel = viewModel(),
-    aiViewModel: LocalAiViewModel = viewModel()
+    viewModel: CharacterExportViewModel,
+    aiViewModel: LocalAiViewModel
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -119,32 +121,26 @@ fun CharacterExportScreen(
         else -> "Архив Character.AI"
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            when {
-                                initialChatId != null -> onBack()
-                                selectedChatId != null -> viewModel.backToChats()
-                                selectedExportId != null -> viewModel.backToExports()
-                                else -> onBack()
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
-                    }
-                },
-                actions = {
-                    if (selectedExportId != null && selectedChatId == null) {
-                        IconButton(onClick = { showBulkDeleteDialog = true }) {
-                            Icon(Icons.Default.DeleteSweep, contentDescription = "Удалить короткие архивные чаты")
-                        }
-                    }
+    LandscapeScaffold(
+        title = title,
+        wallpaper = Wallpaper.LAKE,
+        chatKey = selectedChatId?.let { id ->
+            selectedExportId?.let { export -> archiveStyle(viewModel.suffix, export, id) }
+        },
+        onBack = {
+            when {
+                initialChatId != null -> onBack()
+                selectedChatId != null -> viewModel.backToChats()
+                selectedExportId != null -> viewModel.backToExports()
+                else -> onBack()
+            }
+        },
+        actions = {
+            if (selectedExportId != null && selectedChatId == null) {
+                IconButton(onClick = { showBulkDeleteDialog = true }) {
+                    Icon(Icons.Default.DeleteSweep, contentDescription = "Удалить короткие архивные чаты")
                 }
-            )
+            }
         }
     ) { padding ->
         Column(
@@ -155,7 +151,8 @@ fun CharacterExportScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (selectedChatId == null) {
-                OutlinedButton(
+                Button(
+                    colors = landscapeButtonColors(),
                     onClick = {
                         filePicker.launch(arrayOf("application/json", "text/json", "text/plain", "application/octet-stream"))
                     },
@@ -167,17 +164,17 @@ fun CharacterExportScreen(
             }
 
             if (isImporting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            status?.let { message -> Text(message, style = MaterialTheme.typography.bodySmall) }
+            status?.let { message -> OfflineBanner(message) }
 
             when {
                 selectedChatId != null -> {
-                    CharacterMessageReader(
-                        chatId = selectedChat?.title ?: selectedChatId,
-                        state = reader,
-                        onPrevious = viewModel::previousMessage,
-                        onNext = viewModel::nextMessage,
-                        onContinueWithAi = { pendingContinueChat = null; showContinueDialog = true }
-                    )
+                    key(selectedExportId, selectedChatId) {
+                        CharacterMessageReader(
+                            state = reader,
+                            viewModel = viewModel,
+                            onContinueWithAi = { pendingContinueChat = null; showContinueDialog = true }
+                        )
+                    }
                 }
                 selectedExportId != null -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -188,7 +185,10 @@ fun CharacterExportScreen(
                         )
                         var sortMenuExpanded by remember { mutableStateOf(false) }
                         Box {
-                            OutlinedButton(onClick = { sortMenuExpanded = true }) {
+                            Button(
+                                colors = landscapeButtonColors(),
+                                onClick = { sortMenuExpanded = true }
+                            ) {
                                 Text("Сортировка")
                             }
                             DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
@@ -469,73 +469,116 @@ private fun CharacterArchiveChatRow(
 
 @Composable
 private fun ColumnScope.CharacterMessageReader(
-    chatId: String?,
     state: CharacterReaderState,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
+    viewModel: CharacterExportViewModel,
     onContinueWithAi: () -> Unit
 ) {
-    Text(chatId.orEmpty(), style = MaterialTheme.typography.labelSmall)
-    Text(
-        if (state.totalMessages == 0L) "Нет сообщений" else "Сообщение ${state.currentPosition} из ${state.totalMessages}",
-        style = MaterialTheme.typography.titleMedium
-    )
-    if (state.totalMessages > 0) {
-        LinearProgressIndicator(
-            progress = (state.currentPosition.toFloat() / state.totalMessages.toFloat()).coerceIn(0f, 1f),
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-
     val message = state.currentMessage
     if (message == null) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text("В этом диалоге нет сообщений для чтения.")
-        }
-    } else {
-        Card(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
-            ) {
-                Text(
-                    when (message.isHuman) {
-                        true -> "Вы"
-                        false -> "Персонаж Character.AI"
-                        null -> "Сообщение"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(formatTimestamp(message.timestampMicros), style = MaterialTheme.typography.labelSmall)
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(text = message.content, style = MaterialTheme.typography.bodyLarge)
+        Text("Нет доступных сообщений")
+        return
+    }
+    val count = state.totalMessages.toInt()
+    val current = state.currentPosition.toInt() - 1
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = current)
+    val scope = rememberCoroutineScope()
+    var window by remember { mutableStateOf(mapOf(current to message)) }
+    var loadError by remember { mutableStateOf(false) }
+
+    // Prefetch neighbouring blocks. A large archive never has to be decoded in full.
+    LaunchedEffect(list, count) {
+        snapshotFlow { list.firstVisibleItemIndex / 40 }.collectLatest { block ->
+            val start = ((block - 1) * 40).coerceAtLeast(0)
+            val end = ((block + 2) * 40).coerceAtMost(count)
+            try {
+                window = shiftArchiveWindow(window, start, end, viewModel::loadWindow)
+                loadError = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                loadError = true
             }
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    var usingButtons by remember { mutableStateOf(false) }
+    LaunchedEffect(list) {
+        // Only a gesture moves the selection automatically. The last rows
+        // can share a viewport, so their index may never be first visible.
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling || usingButtons) return@collect
+            snapshotFlow { list.isScrollInProgress }.first { !it }
+            val index = list.firstVisibleItemIndex
+            val row = snapshotFlow { window[index] }.filterNotNull().first()
+            viewModel.selectMessage(index + 1, row)
+        }
+    }
+
+    Text("Сообщение ${state.currentPosition} из $count", style = MaterialTheme.typography.titleMedium)
+    if (loadError) OfflineBanner("Не удалось загрузить часть истории")
+    LinearProgressIndicator(
+        progress = { state.currentPosition.toFloat() / count },
+        color = mint,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    LazyColumn(
+        state = list,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        OutlinedButton(
-            onClick = onPrevious,
-            enabled = message != null && state.currentPosition > 1,
+        items(count) { index ->
+            val row = window[index]
+            if (row == null) {
+                Spacer(Modifier.height(88.dp))
+            } else {
+                val author = when (row.isHuman) {
+                    true -> "Вы"
+                    false -> "Персонаж Character.AI"
+                    null -> "Сообщение"
+                }
+                val time = remember(row.rowId) { formatTimestamp(row.timestampMicros) }
+                ChatBubble(
+                    text = row.content,
+                    mine = row.isHuman == true,
+                    modifier = Modifier.clickable { viewModel.selectMessage(index + 1, row) },
+                    footer = "$author · $time",
+                    selected = index == current
+                )
+            }
+        }
+    }
+
+    fun move(index: Int) {
+        scope.launch {
+            usingButtons = true
+            try {
+                list.animateScrollToItem(index)
+                window[index]?.let { viewModel.selectMessage(index + 1, it) }
+            } finally {
+                usingButtons = false
+            }
+        }
+    }
+
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            colors = landscapeButtonColors(),
+            onClick = { move(current - 1) },
+            enabled = current > 0,
             modifier = Modifier.weight(1f)
         ) { Text("← Предыдущее") }
-        OutlinedButton(
-            onClick = onNext,
-            enabled = message != null && state.currentPosition < state.totalMessages,
+        Button(
+            colors = landscapeButtonColors(),
+            onClick = { move(current + 1) },
+            enabled = current < count - 1,
             modifier = Modifier.weight(1f)
         ) { Text("Следующее →") }
     }
 
-    OutlinedButton(
+    Button(
+        colors = landscapeButtonColors(),
         onClick = onContinueWithAi,
-        enabled = message != null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Icon(Icons.Default.AutoAwesome, contentDescription = null)
@@ -548,6 +591,24 @@ private fun getDisplayName(context: Context, uri: Uri): String {
         if (cursor.moveToFirst()) cursor.getString(0) else null
     }
     return name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "message.json"
+}
+
+// Adjacent windows share two blocks. Read only the missing range, even when
+// scrolling backwards, and discard rows outside the new three-block window.
+internal suspend fun <T : Any> shiftArchiveWindow(
+    previous: Map<Int, T>,
+    start: Int,
+    end: Int,
+    load: suspend (Int, Int) -> List<T>
+): Map<Int, T> {
+    val range = start until end
+    val first = range.firstOrNull { it !in previous }
+    val result = previous.filterKeys { it in range }.toMutableMap()
+    if (first != null) {
+        val limit = range.last { it !in previous } + 1
+        load(first, limit).forEachIndexed { index, row -> result[first + index] = row }
+    }
+    return result
 }
 
 private fun formatTimestamp(timestampMicros: Long): String {

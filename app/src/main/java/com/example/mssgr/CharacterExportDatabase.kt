@@ -63,9 +63,9 @@ data class CharacterExportMessage(
  * The file is streamed directly from Android's document picker into SQLite.
  * The original SAF URI is not retained and broad storage permissions are unnecessary.
  */
-class CharacterExportRepository(context: Context) {
+class CharacterExportRepository(context: Context, private val suffix: String) {
     private val appContext = context.applicationContext
-    private val helper = CharacterExportDbHelper(appContext)
+    private val helper = CharacterExportDbHelper(appContext, suffix)
 
     suspend fun importExport(uri: Uri, displayName: String): CharacterExportInfo =
         withContext(Dispatchers.IO) {
@@ -177,7 +177,6 @@ class CharacterExportRepository(context: Context) {
             WHERE s.hidden = 0 AND s.last_opened_at > 0
             GROUP BY m.export_id, m.chat_id
             ORDER BY s.last_opened_at DESC
-            LIMIT 40
         """.trimIndent()
         helper.readableDatabase.rawQuery(sql, null).use { cursor ->
             while (cursor.moveToNext()) {
@@ -187,7 +186,7 @@ class CharacterExportRepository(context: Context) {
                     title = cursor.getString(2),
                     exportName = cursor.getString(3),
                     messageCount = cursor.getLong(4),
-                    preview = cursor.getString(5),
+                    preview = TranscriptCipher.decrypt(cursor.getString(5), "raw_content"),
                     openedAt = cursor.getLong(6),
                     readPosition = cursor.getInt(7)
                 )
@@ -239,6 +238,7 @@ class CharacterExportRepository(context: Context) {
         } finally {
             db.endTransaction()
         }
+        ChatAppearanceStore(appContext).clear(listOf(archiveStyle(suffix, exportId, chatId)))
     }
 
     suspend fun deleteSingleMessageChats(exportId: String? = null): Int = withContext(Dispatchers.IO) {
@@ -262,6 +262,7 @@ class CharacterExportRepository(context: Context) {
         } finally {
             db.endTransaction()
         }
+        ChatAppearanceStore(appContext).clear(ids.map { (id, chat) -> archiveStyle(suffix, id, chat) })
         ids.size
     }
 
@@ -281,7 +282,7 @@ class CharacterExportRepository(context: Context) {
             if (!cursor.moveToFirst()) return@withContext null
             CharacterExportMessage(
                 rowId = cursor.getLong(0), chatId = cursor.getString(1),
-                candidateId = cursor.getString(2), content = cursor.getString(3),
+                candidateId = cursor.getString(2), content = TranscriptCipher.decrypt(cursor.getString(3), "raw_content"),
                 createdAt = cursor.getString(4), timestampMicros = cursor.getLong(5),
                 imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
                 isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
@@ -292,7 +293,8 @@ class CharacterExportRepository(context: Context) {
     suspend fun getMessagesThroughPosition(
         exportId: String,
         chatId: String,
-        position: Int
+        position: Int,
+        offset: Int = 0
     ): List<CharacterExportMessage> = withContext(Dispatchers.IO) {
         if (position <= 0) return@withContext emptyList()
         val result = mutableListOf<CharacterExportMessage>()
@@ -300,13 +302,13 @@ class CharacterExportRepository(context: Context) {
             SELECT _id, chat_id, candidate_id, raw_content, create_time,
                    timestamp_micros, image_relative_path, is_human
             FROM messages WHERE export_id=? AND chat_id=?
-            ORDER BY timestamp_micros ASC, _id ASC LIMIT ?
+            ORDER BY timestamp_micros ASC, _id ASC LIMIT ? OFFSET ?
         """.trimIndent()
-        helper.readableDatabase.rawQuery(sql, arrayOf(exportId, chatId, position.toString())).use { cursor ->
+        helper.readableDatabase.rawQuery(sql, arrayOf(exportId, chatId, (position - offset).toString(), offset.toString())).use { cursor ->
             while (cursor.moveToNext()) {
                 result += CharacterExportMessage(
                     rowId = cursor.getLong(0), chatId = cursor.getString(1),
-                    candidateId = cursor.getString(2), content = cursor.getString(3),
+                    candidateId = cursor.getString(2), content = TranscriptCipher.decrypt(cursor.getString(3), "raw_content"),
                     createdAt = cursor.getString(4), timestampMicros = cursor.getLong(5),
                     imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
                     isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
@@ -314,95 +316,6 @@ class CharacterExportRepository(context: Context) {
             }
         }
         result
-    }
-
-    /** Returns the first message, or the next message after [after]. */
-    suspend fun getNextMessage(
-        exportId: String,
-        chatId: String,
-        after: CharacterExportMessage? = null
-    ): CharacterExportMessage? = withContext(Dispatchers.IO) {
-        val sql = if (after == null) {
-            """
-                SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                       timestamp_micros, image_relative_path, is_human
-                FROM messages
-                WHERE export_id = ? AND chat_id = ?
-                ORDER BY timestamp_micros ASC, _id ASC
-                LIMIT 1
-            """.trimIndent()
-        } else {
-            """
-                SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                       timestamp_micros, image_relative_path, is_human
-                FROM messages
-                WHERE export_id = ? AND chat_id = ?
-                  AND (timestamp_micros > ? OR (timestamp_micros = ? AND _id > ?))
-                ORDER BY timestamp_micros ASC, _id ASC
-                LIMIT 1
-            """.trimIndent()
-        }
-        val args = if (after == null) {
-            arrayOf(exportId, chatId)
-        } else {
-            arrayOf(
-                exportId,
-                chatId,
-                after.timestampMicros.toString(),
-                after.timestampMicros.toString(),
-                after.rowId.toString()
-            )
-        }
-
-        helper.readableDatabase.rawQuery(sql, args).use { cursor ->
-            if (!cursor.moveToFirst()) return@withContext null
-            CharacterExportMessage(
-                rowId = cursor.getLong(0),
-                chatId = cursor.getString(1),
-                candidateId = cursor.getString(2),
-                content = cursor.getString(3),
-                createdAt = cursor.getString(4),
-                timestampMicros = cursor.getLong(5),
-                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
-                isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
-            )
-        }
-    }
-
-    /** Returns the previous message before [before], in chronological order. */
-    suspend fun getPreviousMessage(
-        exportId: String,
-        chatId: String,
-        before: CharacterExportMessage
-    ): CharacterExportMessage? = withContext(Dispatchers.IO) {
-        val sql = """
-            SELECT _id, chat_id, candidate_id, raw_content, create_time,
-                   timestamp_micros, image_relative_path, is_human
-            FROM messages
-            WHERE export_id = ? AND chat_id = ?
-              AND (timestamp_micros < ? OR (timestamp_micros = ? AND _id < ?))
-            ORDER BY timestamp_micros DESC, _id DESC
-            LIMIT 1
-        """.trimIndent()
-        val args = arrayOf(
-            exportId, chatId,
-            before.timestampMicros.toString(),
-            before.timestampMicros.toString(),
-            before.rowId.toString()
-        )
-        helper.readableDatabase.rawQuery(sql, args).use { cursor ->
-            if (!cursor.moveToFirst()) return@withContext null
-            CharacterExportMessage(
-                rowId = cursor.getLong(0),
-                chatId = cursor.getString(1),
-                candidateId = cursor.getString(2),
-                content = cursor.getString(3),
-                createdAt = cursor.getString(4),
-                timestampMicros = cursor.getLong(5),
-                imageRelativePath = if (cursor.isNull(6)) null else cursor.getString(6),
-                isHuman = if (cursor.isNull(7)) null else cursor.getInt(7) != 0
-            )
-        }
     }
 
     private fun ensureChatState(db: SQLiteDatabase, exportId: String, chatId: String) {
@@ -508,7 +421,7 @@ class CharacterExportRepository(context: Context) {
             val messageText = fields["text"]?.takeIf { it.isNotBlank() }
                 ?: fields["content"]?.takeIf { it.isNotBlank() }
                 ?: fields["raw_content"].orEmpty()
-            put("raw_content", messageText)
+            put("raw_content", TranscriptCipher.encrypt(messageText, "raw_content"))
             val humanFlag = fields["is_human"] ?: fields["is_user"]
             if (humanFlag != null) put("is_human", if (humanFlag.equals("true", ignoreCase = true) || humanFlag == "1") 1 else 0)
             else putNull("is_human")
@@ -554,8 +467,8 @@ class CharacterExportRepository(context: Context) {
         }
     }
 
-    private class CharacterExportDbHelper(context: Context) :
-        SQLiteOpenHelper(context, "character_export_reader.db", null, DATABASE_VERSION) {
+    private class CharacterExportDbHelper(context: Context, suffix: String) :
+        SQLiteOpenHelper(context, "character_export_reader$suffix.db", null, DATABASE_VERSION) {
 
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL(
@@ -591,6 +504,7 @@ class CharacterExportRepository(context: Context) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN is_human INTEGER")
                 createChatStateTable(db)
             }
+            if (oldVersion < 3) TranscriptCipher.migrate(db, "messages", "raw_content")
         }
 
         private fun createChatStateTable(db: SQLiteDatabase) {
@@ -608,7 +522,7 @@ class CharacterExportRepository(context: Context) {
         }
 
         companion object {
-            private const val DATABASE_VERSION = 2
+            private const val DATABASE_VERSION = 3
         }
     }
 

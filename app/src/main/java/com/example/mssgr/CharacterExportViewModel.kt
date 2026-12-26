@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-/** State for the one-message-at-a-time Character.AI archive reader. */
 enum class CharacterChatSortMode(val label: String) {
     OLDEST_FIRST("Creation date · oldest first"),
     NEWEST_FIRST("Creation date · newest first"),
@@ -16,6 +15,7 @@ enum class CharacterChatSortMode(val label: String) {
     MOST_MESSAGES("Message count · most first")
 }
 
+/** Positions are one-based in the archive and in the continuation prompt. */
 data class CharacterReaderState(
     val currentMessage: CharacterExportMessage? = null,
     val currentPosition: Long = 0,
@@ -23,8 +23,8 @@ data class CharacterReaderState(
     val finished: Boolean = false
 )
 
-class CharacterExportViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = CharacterExportRepository(application)
+class CharacterExportViewModel(application: Application, internal val suffix: String) : AndroidViewModel(application) {
+    private val repository = CharacterExportRepository(application, suffix)
 
     private val _exports = MutableStateFlow<List<CharacterExportInfo>>(emptyList())
     val exports: StateFlow<List<CharacterExportInfo>> = _exports
@@ -144,6 +144,7 @@ class CharacterExportViewModel(application: Application) : AndroidViewModel(appl
         val exportId = _selectedExportId.value ?: return
         val summary = _chats.value.firstOrNull { it.chatId == chatId } ?: return
         viewModelScope.launch {
+            _reader.value = CharacterReaderState()
             _selectedChatId.value = chatId
             _status.value = null
             runCatching {
@@ -152,6 +153,7 @@ class CharacterExportViewModel(application: Application) : AndroidViewModel(appl
                 val target = savedPosition.coerceIn(1, summary.messageCount.toInt().coerceAtLeast(1))
                 repository.getMessageAtPosition(exportId, chatId, target)
             }.onSuccess { message ->
+                if (_selectedChatId.value != chatId || _selectedExportId.value != exportId) return@onSuccess
                 val position = if (message == null) 0L else summary.readPosition
                     .takeIf { it > 0 }
                     ?.coerceIn(1, summary.messageCount.toInt().coerceAtLeast(1))
@@ -168,47 +170,29 @@ class CharacterExportViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
-    fun nextMessage() {
-        val exportId = _selectedExportId.value ?: return
-        val chatId = _selectedChatId.value ?: return
-        val current = _reader.value
-        val previous = current.currentMessage ?: return
-        if (current.currentPosition >= current.totalMessages) return
-
-        viewModelScope.launch {
-            runCatching { repository.getNextMessage(exportId, chatId, previous) }
-                .onSuccess { next ->
-                    if (next == null) {
-                        _reader.value = current.copy(finished = true)
-                    } else {
-                        val position = current.currentPosition + 1
-                        _reader.value = current.copy(currentMessage = next, currentPosition = position, finished = false)
-                        repository.saveReadPosition(exportId, chatId, position.toInt())
-                        refreshRecentChats()
-                    }
-                }
-                .onFailure { _status.value = "Не удалось загрузить следующее сообщение: ${it.message}" }
-        }
+    suspend fun loadWindow(offset: Int, end: Int): List<CharacterExportMessage> {
+        val exportId = _selectedExportId.value ?: return emptyList()
+        val chatId = _selectedChatId.value ?: return emptyList()
+        return repository.getMessagesThroughPosition(exportId, chatId, end, offset)
     }
 
-    fun previousMessage() {
+    private var savePositionJob: kotlinx.coroutines.Job? = null
+
+    fun selectMessage(position: Int, message: CharacterExportMessage) {
         val exportId = _selectedExportId.value ?: return
         val chatId = _selectedChatId.value ?: return
-        val current = _reader.value
-        val message = current.currentMessage ?: return
-        if (current.currentPosition <= 1) return
-
-        viewModelScope.launch {
-            runCatching { repository.getPreviousMessage(exportId, chatId, message) }
-                .onSuccess { previous ->
-                    if (previous != null) {
-                        val position = (current.currentPosition - 1).coerceAtLeast(1)
-                        _reader.value = current.copy(currentMessage = previous, currentPosition = position, finished = false)
-                        repository.saveReadPosition(exportId, chatId, position.toInt())
-                        refreshRecentChats()
-                    }
-                }
-                .onFailure { _status.value = "Не удалось загрузить предыдущее сообщение: ${it.message}" }
+        if (message.chatId != chatId || position.toLong() == _reader.value.currentPosition) return
+        _reader.value = _reader.value.copy(currentPosition = position.toLong(), currentMessage = message)
+        _chats.value = _chats.value.map {
+            if (it.chatId == chatId) it.copy(readPosition = position) else it
+        }
+        val previous = savePositionJob
+        savePositionJob = viewModelScope.launch {
+            previous?.join()
+            repository.saveReadPosition(exportId, chatId, position)
+            _recentChats.value = _recentChats.value.map {
+                if (it.exportId == exportId && it.chatId == chatId) it.copy(readPosition = position) else it
+            }
         }
     }
 

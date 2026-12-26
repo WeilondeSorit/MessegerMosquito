@@ -19,3 +19,15 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# JNI callbacks and SSH algorithm classes are resolved by name.
+-keep class org.webrtc.** { *; }
+-keep class com.jcraft.jsch.** { *; }
+
+# Compile-time annotations from Tink, and optional desktop-only JSch adapters
+# (Windows Pageant, Unix sockets, Kerberos and external loggers).
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn com.sun.jna.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.ietf.jgss.**
+-dontwarn org.newsclub.net.unix.**
+-dontwarn org.slf4j.**

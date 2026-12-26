@@ -10,23 +10,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,35 +38,26 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.collect
-import com.example.mssgr.ui.theme.NeumorphicShapes
-import com.example.mssgr.ui.theme.neumorphicElevated
-import com.example.mssgr.ui.theme.neumorphicPressed
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalAiHomeScreen(
     onBack: () -> Unit,
     onOpenChat: (String) -> Unit,
-    vm: LocalAiViewModel = viewModel()
+    vm: LocalAiViewModel
 ) {
     val chats by vm.chats.collectAsState()
     val url by vm.baseUrl.collectAsState()
@@ -91,22 +81,17 @@ fun LocalAiHomeScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Локальные персонажи") },
-                navigationIcon = {
-                    TextButton(onClick = onBack) { Text("‹") }
-                },
-                actions = {
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки Ollama")
-                    }
-                    IconButton(onClick = { showCreate = true }) {
-                        Icon(Icons.Default.Add, contentDescription = "Новый персонаж")
-                    }
-                }
-            )
+    LandscapeScaffold(
+        title = "Локальные персонажи",
+        onBack = onBack,
+        wallpaper = Wallpaper.STARS,
+        actions = {
+            IconButton(onClick = { showSettings = true }) {
+                Icon(Icons.Default.Settings, contentDescription = "Настройки Ollama")
+            }
+            IconButton(onClick = { showCreate = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Новый персонаж")
+            }
         }
     ) { padding ->
         Column(
@@ -118,10 +103,10 @@ fun LocalAiHomeScreen(
             Text(
                 text = "Ollama: $url",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = Color.White
             )
             error?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.error)
+                OfflineBanner(message)
             }
 
             if (chats.isEmpty()) {
@@ -138,7 +123,7 @@ fun LocalAiHomeScreen(
                         var showRename by remember(chat.id) { mutableStateOf(false) }
                         var chatTitle by remember(chat.id) { mutableStateOf(chat.title) }
                         Card(
-                            modifier = Modifier.fillMaxWidth().neumorphicElevated(NeumorphicShapes.medium),
+                            modifier = Modifier.fillMaxWidth(),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {
                             Row(
@@ -147,13 +132,12 @@ fun LocalAiHomeScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.weight(1f).clickable {
-                                        vm.markOpened(chat.id)
                                         onOpenChat(chat.id)
                                     }.padding(vertical = 4.dp)
                                 ) {
                                     Text(chat.title, style = MaterialTheme.typography.titleMedium)
                                     Text(chat.model, style = MaterialTheme.typography.labelSmall)
-                                    Text(chat.messages.lastOrNull()?.content ?: "Новый разговор", maxLines = 1)
+                                    Text(chat.messages.lastOrNull()?.content?.take(240) ?: "Новый разговор", maxLines = 1)
                                     Text("Сообщений: ${chat.messages.size}", style = MaterialTheme.typography.labelSmall)
                                 }
                                 Box {
@@ -212,12 +196,19 @@ fun LocalAiHomeScreen(
                         label = { Text("URL сервера") },
                         singleLine = true
                     )
-                    Text("Пример: http://192.168.1.100:11434")
+                    Text("Пример: https://ollama.example.org")
+                    if (endpoint.startsWith("http:", ignoreCase = true)) {
+                        Text(
+                            if (BuildConfig.DEBUG) "HTTP передаёт переписку без шифрования."
+                            else "Для этой сборки нужен адрес HTTPS.",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = isValidEndpoint(endpoint, BuildConfig.DEBUG), onClick = {
                     vm.setBaseUrl(endpoint)
                     vm.refreshModels()
                     showSettings = false
@@ -302,7 +293,7 @@ fun LocalAiHomeScreen(
 fun LocalAiChatScreen(
     chatId: String,
     onBack: () -> Unit,
-    vm: LocalAiViewModel = viewModel()
+    vm: LocalAiViewModel
 ) {
     val chats by vm.chats.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -311,117 +302,65 @@ fun LocalAiChatScreen(
     val models by vm.models.collectAsState()
     val chat = chats.firstOrNull { it.id == chatId } ?: return
 
-    var input by remember { mutableStateOf("") }
+    val profiles by vm.descriptions.collectAsState()
+    val selectedProfile = profiles.firstOrNull { it.id == chat.userDescriptionId }
+    var showProfiles by remember(chatId) { mutableStateOf(false) }
+    val formatter = rememberMessageTimeFormatter()
     var showSettings by remember { mutableStateOf(false) }
-    val initialPosition = if (chat.readPosition < 0) chat.messages.lastIndex.coerceAtLeast(0)
-        else chat.readPosition.coerceIn(0, chat.messages.lastIndex.coerceAtLeast(0))
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPosition)
+    val listState = rememberLazyListState()
+    LaunchedEffect(chatId) { vm.markOpened(chatId) }
+    ChatScroll(
+        chatId, listState, chat.messages.size, chat.messages.size, chat.readPosition,
+        onSave = { vm.saveReadPosition(chatId, it) }
+    )
 
-    LaunchedEffect(chatId) {
-        vm.markOpened(chatId)
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .drop(1)
-            .distinctUntilChanged()
-            .collect { position -> vm.saveReadPosition(chatId, position) }
-    }
-
-    // Auto-follow only while an assistant response is streaming. Opening an old chat
-    // restores its last reading position rather than jumping to the newest message.
-    LaunchedEffect(chat.messages.lastOrNull()?.content?.length, streamingChatId) {
-        if (streamingChatId == chatId && chat.messages.isNotEmpty()) {
-            listState.scrollToItem(chat.messages.lastIndex)
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(chat.title)
-                        Text(chat.model, style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-                navigationIcon = {
-                    TextButton(onClick = onBack) { Text("‹") }
-                },
-                actions = {
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки персонажа")
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Сообщение") },
-                    maxLines = 4
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(
-                    enabled = input.isNotBlank() && !busy,
-                    onClick = {
-                        vm.send(chatId, input)
-                        input = ""
-                    },
-                    modifier = Modifier
-                        .size(50.dp)
-                        .neumorphicElevated(NeumorphicShapes.medium),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary
-                    ),
-                    contentPadding = PaddingValues(0.dp)
-                ) {
-                    Text("➤")
-                }
+    LandscapeScaffold(
+        title = chat.title,
+        subtitle = chat.model,
+        onBack = onBack,
+        chatKey = ollamaStyle(vm.suffix, chatId),
+        actions = {
+            IconButton(onClick = { showProfiles = true }) {
+                Icon(Icons.Default.Person, contentDescription = "Описание пользователя",
+                    tint = if (selectedProfile == null) Color.White
+                        else mint)
+            }
+            IconButton(onClick = { showSettings = true }) {
+                Icon(Icons.Default.Settings, contentDescription = "Настройки персонажа")
             }
         }
     ) { padding ->
+        // Match ChatScreen: apply Scaffold insets first, then IME insets to the
+        // entire content column. Keeping imePadding only on a Scaffold bottomBar
+        // can place the composer underneath Android's navigation controls.
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
         ) {
-            error?.let { message ->
-                Text(
-                    message,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(8.dp)
-                )
-            }
+            error?.let { OfflineBanner(it) }
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
                 state = listState,
+                reverseLayout = true,
                 contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.Bottom
             ) {
-                items(chat.messages, key = { "${it.role}_${it.timestamp}" }) { message ->
-                    // Reuse the exact bubble component used by ordinary messenger chats.
-                    // The cursor is only appended to the currently streaming AI message.
+                items(chat.messages.size, key = { chat.messages.lastIndex - it }) { index ->
+                    val message = chat.messages[chat.messages.lastIndex - index]
                     val isStreamingAssistant =
                         streamingChatId == chatId &&
-                                message.role == "assistant" &&
-                                message.timestamp == chat.messages.lastOrNull()?.timestamp
-                    val visibleText = when {
-                        isStreamingAssistant && message.content.isBlank() -> "…"
-                        isStreamingAssistant -> message.content + "▌"
-                        else -> message.content
-                    }
+                            message.role == "assistant" &&
+                            index == 0
+                    val visibleText = if (isStreamingAssistant) {
+                        val response by vm.streamingText.collectAsState()
+                        if (response.isBlank()) "…" else response + "▌"
+                    } else message.content
                     MessageBubble(
                         ChatMessage(
                             from = if (message.role == "user") "me" else chat.title,
@@ -429,35 +368,30 @@ fun LocalAiChatScreen(
                             text = visibleText,
                             timestamp = message.timestamp / 1000L,
                             isMine = message.role == "user"
-                        )
+                        ), Modifier.animateItem(), formatter
                     )
                 }
-                if (busy && streamingChatId == chatId) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                "${chat.title} генерирует ответ…",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
+            }
+            if (busy && streamingChatId == chatId) {
+                Text(
+                    "${chat.title} генерирует ответ…",
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White
+                )
+            }
+
+            ChatDraft(chatId, !busy) {
+                vm.send(chatId, it)
+                true
             }
         }
     }
 
     if (showSettings) {
         CharacterSettingsDialog(
+            profileName = selectedProfile?.name,
+            onProfiles = { showProfiles = true },
             chat = chat,
             availableModels = models,
             onDismiss = { showSettings = false },
@@ -472,10 +406,23 @@ fun LocalAiChatScreen(
             }
         )
     }
+
+    if (showProfiles) {
+        DescriptionPicker(
+            profiles = profiles,
+            selected = chat.userDescriptionId,
+            onSelect = { vm.selectDescription(chatId, it); showProfiles = false },
+            onSave = vm::saveDescription,
+            onDelete = vm::deleteDescription,
+            onDismiss = { showProfiles = false }
+        )
+    }
 }
 
 @Composable
 private fun CharacterSettingsDialog(
+    profileName: String?,
+    onProfiles: () -> Unit,
     chat: LocalAiChat,
     availableModels: List<String>,
     onDismiss: () -> Unit,
@@ -506,6 +453,11 @@ private fun CharacterSettingsDialog(
                     label = { Text("Название чата") },
                     singleLine = true
                 )
+                OutlinedButton(onClick = onProfiles, modifier = Modifier.fillMaxWidth()) {
+                    Text("Описание пользователя: ${profileName ?: "не выбрано"}")
+                }
+                Text("Выбранное описание отправляется в Ollama с каждым запросом этого чата.",
+                    style = MaterialTheme.typography.bodySmall)
                 if (availableModels.isNotEmpty()) {
                     Box {
                         OutlinedButton(

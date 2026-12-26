@@ -8,34 +8,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
-    background = Color(0xFF2C2C2E),
-    surface = Color(0xFF353538),
-    surfaceVariant = Color(0xFF45454A),
+    background = Color(0xFF0A1C1B),
+    surface = Color(0xFF142D2A),
+    surfaceVariant = Color(0xFF25403C),
     primary = Color(0xFF8DE0A6),
-    onPrimary = Color(0xFF8DE0A6),
+    onPrimary = Color(0xFF09241E),
     secondary = Color(0xFF8DE0A6),
-    onSecondary = Color(0xFF8DE0A6),
+    onSecondary = Color(0xFF09241E),
     tertiary = Color(0xFF8DE0A6),
-    onTertiary = Color(0xFF8DE0A6),
+    onTertiary = Color(0xFF09241E),
     onBackground = Color(0xFFF2F2F2),
     onSurface = Color(0xFFF2F2F2),
-    onSurfaceVariant = Color(0xFFD4D4D4),
-    error = Color(0xFFFF7777)
+    onSurfaceVariant = Color(0xFFC1D5CD),
+    primaryContainer = Color(0xFF205940),
+    onPrimaryContainer = Color(0xFFDBFFEA),
+    surfaceContainerHigh = Color(0xFF1D3834),
+    surfaceContainer = Color(0xFF19332F),
+    error = Color(0xFFFFAAA4)
 )
 
 private val LightColorScheme = lightColorScheme(
-    background = Color(0xFFE0E0E0),
-    surface = Color(0xFFE8E8E8),
-    surfaceVariant = Color(0xFFD0D0D0),
-    primary = Color(0xFF176B36),
-    onPrimary = Color(0xFF176B36),
-    secondary = Color(0xFF176B36),
-    onSecondary = Color(0xFF176B36),
-    tertiary = Color(0xFF176B36),
-    onTertiary = Color(0xFF176B36),
-    onBackground = Color(0xFF202020),
-    onSurface = Color(0xFF202020),
-    onSurfaceVariant = Color(0xFF383838),
+    background = Color(0xFFE7F2ED),
+    surface = Color(0xFFF9FFFB),
+    surfaceVariant = Color(0xFFDAEAE2),
+    primary = Color(0xFF11633F),
+    onPrimary = Color.White,
+    secondary = Color(0xFF11633F),
+    onSecondary = Color.White,
+    tertiary = Color(0xFF11633F),
+    onTertiary = Color.White,
+    onBackground = Color(0xFF102D26),
+    onSurface = Color(0xFF102D26),
+    onSurfaceVariant = Color(0xFF435F55),
+    primaryContainer = Color(0xFFB9F3CF),
+    onPrimaryContainer = Color(0xFF092E20),
+    surfaceContainerHigh = Color(0xFFF0FBF5),
+    surfaceContainer = Color(0xFFE9F6EE),
     error = Color(0xFFB3261E)
 )
 

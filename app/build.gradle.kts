@@ -1,8 +1,17 @@
+import java.net.URI
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val configuredEndpoint = providers.gradleProperty("mosquitoApiUrl").orNull?.trimEnd('/')
+val legacyEndpoint = "http://13.61.234.107:5008"
+val server = configuredEndpoint ?: legacyEndpoint.replaceFirst("http:", "https:")
+val uri = URI(server)
+require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+    uri.query == null && uri.fragment == null) { "mosquitoApiUrl must be an HTTPS URL" }
 
 android {
     namespace = "com.example.mssgr"
@@ -12,14 +21,20 @@ android {
         applicationId = "com.example.mssgr"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        buildConfigField("String", "LEGACY_API_URL", "\"$legacyEndpoint/\"")
+        versionName = "1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            val debugServer = configuredEndpoint ?: server.replaceFirst("https:", "http:")
+            buildConfigField("String", "API_URL", "\"$debugServer/\"")
+        }
         release {
-            isMinifyEnabled = false
+            buildConfigField("String", "API_URL", "\"$server/\"")
+            isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -29,6 +44,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -50,14 +66,14 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
+    implementation(libs.lifecycle.vm)
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.json:json:20230227")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
-    implementation("androidx.security:security-crypto:1.1.0")
-    implementation("com.jcraft:jsch:0.1.55")
-    implementation("io.getstream:stream-webrtc-android:1.1.3")
+    implementation(libs.okhttp)
+    implementation(libs.coroutines)
+    implementation(libs.security.crypto)
+    implementation(libs.tink)
+    implementation(libs.jsch)
+    implementation(libs.webrtc)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

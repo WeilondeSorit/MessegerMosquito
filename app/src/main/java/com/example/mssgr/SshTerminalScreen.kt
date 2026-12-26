@@ -30,11 +30,26 @@ fun SshTerminalScreen(
     val listState = rememberLazyListState()
     var inputText by remember { mutableStateOf("") }
 
+    val prompt by viewModel.prompt.collectAsState()
+    prompt?.let { request ->
+        AlertDialog(
+            onDismissRequest = { request.accepted.complete(false) },
+            title = { Text("Проверка SSH-сервера") },
+            text = { Text("Сверьте отпечаток ключа ${params.host}:${params.port} с администратором перед подключением.\n\n${request.fingerprint}") },
+            confirmButton = {
+                TextButton(onClick = { request.accepted.complete(true) }) { Text("Доверять ключу") }
+            },
+            dismissButton = {
+                TextButton(onClick = { request.accepted.complete(false) }) { Text("Отмена") }
+            }
+        )
+    }
+
     LaunchedEffect(Unit) {
         viewModel.connect(params.login, params.host, params.port, params.password)
     }
-    LaunchedEffect(outputLines.size) {
-        if (outputLines.isNotEmpty()) listState.animateScrollToItem(outputLines.size - 1)
+    LaunchedEffect(outputLines) {
+        if (outputLines.isNotEmpty()) listState.scrollToItem(outputLines.size - 1)
     }
     DisposableEffect(Unit) {
         onDispose { viewModel.disconnect() }
@@ -133,7 +148,7 @@ fun SshTerminalScreen(
                     elevation = null,
                     contentPadding = PaddingValues(0.dp)
                 ) {
-                    Text(">", color = MaterialTheme.colorScheme.primary)
+                    Text("➤", color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

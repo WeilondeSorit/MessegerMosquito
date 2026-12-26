@@ -6,6 +6,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,20 +23,35 @@ data class AuthTokens(
     val expiresAt: Long
 )
 
-class AuthRepository(context: Context) {
-    private val masterKey = MasterKey.Builder(context.applicationContext)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
+data class TurnServerCredentials(
+    val urls: List<String>,
+    val username: String,
+    val credential: String,
+    val expiresAt: Long
+)
 
-    private val preferences: SharedPreferences = EncryptedSharedPreferences.create(
-        context.applicationContext,
-        "mosquito_auth",
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-    )
+class AuthRepository(context: Context) {
+    companion object {
+        private val refreshLock = Mutex()
+        private val tokenLock = Any()
+    }
+
+    private val app = context.applicationContext
+    private val preferences: SharedPreferences by lazy {
+        val masterKey = MasterKey.Builder(app)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            app,
+            "mosquito_auth",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
 
     private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
         .connectTimeout(5, TimeUnit.SECONDS)
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
@@ -64,12 +81,68 @@ class AuthRepository(context: Context) {
                 val message = runCatching { JSONObject(responseText).optString("error") }.getOrNull()
                 throw IOException(message?.takeIf { it.isNotBlank() } ?: "Ошибка авторизации (${response.code}).")
             }
-            saveTokens(JSONObject(responseText))
+            synchronized(tokenLock) { saveTokens(JSONObject(responseText), apiBaseUrl) }
+        }
+    }
+
+    /**
+     * Requests short-lived TURN credentials. The permanent Coturn shared secret
+     * is never stored in the app or sent to the device.
+     */
+    suspend fun fetchTurnCredentials(
+        apiBaseUrl: String,
+        accessToken: String
+    ): TurnServerCredentials = withContext(Dispatchers.IO) {
+        require(accessToken.isNotBlank()) { "Нет access token для получения TURN credentials." }
+
+        val request = Request.Builder()
+            .url(apiBaseUrl.trimEnd('/') + "/api/rtc/turn")
+            .header("Authorization", "Bearer $accessToken")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val responseText = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val message = runCatching {
+                    JSONObject(responseText).optString("detail")
+                        .ifBlank { JSONObject(responseText).optString("title") }
+                }.getOrNull()
+                throw IOException(
+                    message?.takeIf { it.isNotBlank() }
+                        ?: "Не удалось получить TURN credentials (${response.code})."
+                )
+            }
+
+            val json = JSONObject(responseText)
+            val urlsArray = json.getJSONArray("urls")
+            val urls = buildList {
+                for (index in 0 until urlsArray.length()) {
+                    val value = urlsArray.optString(index).trim()
+                    if (value.isNotEmpty()) add(value)
+                }
+            }
+            if (urls.isEmpty()) throw IOException("Сервер не вернул TURN URL.")
+
+            TurnServerCredentials(
+                urls = urls,
+                username = json.getString("username"),
+                credential = json.getString("credential"),
+                expiresAt = json.getLong("expiresAt")
+            )
         }
     }
 
     /** Rotates the single-use refresh token. Network errors do not erase a valid saved session. */
-    suspend fun refreshSession(apiBaseUrl: String): AuthTokens? = withContext(Dispatchers.IO) {
+    suspend fun refreshSession(apiBaseUrl: String): AuthTokens? = refreshLock.withLock {
+        refreshOnce(apiBaseUrl)
+    }
+
+    private suspend fun refreshOnce(apiBaseUrl: String): AuthTokens? = withContext(Dispatchers.IO) {
+        if (preferences.getString("server", BuildConfig.LEGACY_API_URL) != apiBaseUrl) {
+            logoutLocal()
+            return@withContext null
+        }
         val refreshToken = preferences.getString("refresh_token", null)
             ?: return@withContext null
         val payload = JSONObject().put("refreshToken", refreshToken)
@@ -81,13 +154,16 @@ class AuthRepository(context: Context) {
         try {
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                when {
-                    response.code == 401 || response.code == 400 -> {
-                        logoutLocal()
-                        null
+                synchronized(tokenLock) {
+                    when {
+                        preferences.getString("refresh_token", null) != refreshToken -> cachedTokens()
+                        response.code == 401 || response.code == 400 -> {
+                            logoutLocal()
+                            null
+                        }
+                        !response.isSuccessful -> cachedTokens()
+                        else -> saveTokens(JSONObject(body), apiBaseUrl)
                     }
-                    !response.isSuccessful -> cachedTokens()
-                    else -> saveTokens(JSONObject(body))
                 }
             }
         } catch (_: Exception) {
@@ -95,9 +171,11 @@ class AuthRepository(context: Context) {
         }
     }
 
+    fun savedLogin() = preferences.getString("username", null)
+
     fun hasSavedSession(): Boolean = preferences.getString("refresh_token", null) != null
 
-    fun logoutLocal() {
+    fun logoutLocal() = synchronized(tokenLock) {
         val editor: SharedPreferences.Editor = preferences.edit()
         editor.clear()
         editor.apply()
@@ -113,7 +191,7 @@ class AuthRepository(context: Context) {
         return AuthTokens(access, refresh, username, expiresAt)
     }
 
-    private fun saveTokens(json: JSONObject): AuthTokens {
+    private fun saveTokens(json: JSONObject, server: String): AuthTokens {
         val tokens = AuthTokens(
             accessToken = json.getString("accessToken"),
             refreshToken = json.getString("refreshToken"),
@@ -121,6 +199,7 @@ class AuthRepository(context: Context) {
             expiresAt = json.getLong("expiresAt")
         )
         val editor: SharedPreferences.Editor = preferences.edit()
+        editor.putString("server", server)
         editor.putString("access_token", tokens.accessToken)
         editor.putString("refresh_token", tokens.refreshToken)
         editor.putString("username", tokens.username)

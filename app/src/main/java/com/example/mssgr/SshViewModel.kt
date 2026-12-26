@@ -3,9 +3,13 @@ package com.example.mssgr
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jcraft.jsch.ChannelShell
+import android.util.Base64
+import java.security.MessageDigest
+import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,9 +19,14 @@ import java.io.OutputStream
 class SshViewModel : ViewModel() {
     private var session: Session? = null
     private var channel: ChannelShell? = null
-    private var inputStream: InputStream? = null
     private var outputStream: OutputStream? = null
-    private var readJob: Job? = null
+    private var connectionJob: Job? = null
+    private val _prompt = MutableStateFlow<HostPrompt?>(null)
+    val prompt = _prompt.asStateFlow()
+
+    class HostPrompt(val fingerprint: String) {
+        val accepted = CompletableDeferred<Boolean>()
+    }
 
     private val _outputLines = MutableStateFlow<List<String>>(emptyList())
     val outputLines: StateFlow<List<String>> = _outputLines.asStateFlow()
@@ -29,67 +38,71 @@ class SshViewModel : ViewModel() {
     val error: StateFlow<String?> = _error.asStateFlow()
 
     fun connect(login: String, host: String, port: Int, password: String) {
-        viewModelScope.launch {
-            _connectionState.value = ConnectionState.Connecting
-            try {
-                withContext(Dispatchers.IO) {
-                    val jsch = JSch()
-                    session = jsch.getSession(login, host, port)
-                    if (password.isNotEmpty()) {
-                        session?.setPassword(password)
+        disconnect()
+        _outputLines.value = emptyList()
+        _connectionState.value = ConnectionState.Connecting
+        connectionJob = viewModelScope.launch {
+            val jsch = JSch()
+            val pins = App.instance.getSharedPreferences("ssh_hosts", 0)
+            val owner = currentCoroutineContext().job
+            jsch.hostKeyRepository = object : HostKeyRepository by jsch.hostKeyRepository {
+                override fun check(name: String, key: ByteArray): Int {
+                    val digest = MessageDigest.getInstance("SHA-256").digest(key)
+                    val fingerprint = "SHA256:" + Base64.encodeToString(digest, Base64.NO_WRAP or Base64.NO_PADDING)
+                    val address = "$host:$port"
+                    val known = pins.getString(address, null)
+                    if (known != null) {
+                        return if (known == fingerprint) HostKeyRepository.OK else HostKeyRepository.CHANGED
                     }
-                    session?.setConfig("StrictHostKeyChecking", "no")
-                    session?.connect(10000)
-
-                    channel = session?.openChannel("shell") as ChannelShell
-                    // Устанавливаем тип псевдотерминала
-                    channel?.setPtyType("xterm-256color")
-                    inputStream = channel?.inputStream
-                    outputStream = channel?.outputStream
-                    channel?.connect()
-
+                    val request = HostPrompt(fingerprint)
+                    _prompt.value = request
+                    // JSch invokes this synchronous callback on the connection IO worker.
+                    val confirmed = try {
+                        runBlocking(owner) { withTimeoutOrNull(60_000) { request.accepted.await() } }
+                    } finally {
+                        _prompt.compareAndSet(request, null)
+                    }
+                    if (confirmed != true || !owner.isActive) return HostKeyRepository.NOT_INCLUDED
+                    return if (pins.edit().putString(address, fingerprint).commit()) HostKeyRepository.OK
+                        else HostKeyRepository.NOT_INCLUDED
+                }
+            }
+            try {
+                require(host.isNotBlank() && login.isNotBlank() && port in 1..65535) { "Проверьте адрес и порт SSH" }
+                val connection = jsch.getSession(login, host, port)
+                session = connection
+                connection.setConfig("StrictHostKeyChecking", "yes")
+                if (password.isNotEmpty()) connection.setPassword(password)
+                try {
+                    withContext(Dispatchers.IO) { connection.connect(15000) }
+                    val shell = connection.openChannel("shell") as ChannelShell
+                    channel = shell
+                    shell.setPtyType("xterm-256color")
+                    val input = shell.inputStream
+                    outputStream = shell.outputStream
+                    withContext(Dispatchers.IO) { shell.connect(10000) }
                     _connectionState.value = ConnectionState.Connected
-                    readJob = launch {
-                        readOutput()
+                    withContext(Dispatchers.IO) { readOutput(input) }
+                    ensureActive()
+                    _connectionState.value = ConnectionState.Error("Соединение закрыто")
+                } finally {
+                    connection.disconnect()
+                    if (session === connection) {
+                        channel = null
+                        outputStream = null
+                        session = null
                     }
                 }
             } catch (e: Exception) {
-                _connectionState.value = ConnectionState.Error(e.message ?: "Unknown error")
+                ensureActive()
+                _connectionState.value = ConnectionState.Error(e.message ?: "Ошибка подключения")
                 _error.value = e.message
-                disconnect()
             }
         }
     }
 
-    private suspend fun readOutput() {
-        val reader = inputStream?.bufferedReader() ?: return
-        var line: String?
-        try {
-            while (currentCoroutineContext().isActive) {
-                line = withContext(Dispatchers.IO) { reader.readLine() }
-                if (line == null) break
-                val filtered = filterAnsi(line)
-                if (filtered.isNotEmpty()) {
-                    _outputLines.value = _outputLines.value + filtered
-                }
-            }
-        } catch (_: Exception) {
-            // Поток закрыт
-        }
-    }
-
-    private fun filterAnsi(text: String): String {
-        // Удаляем CSI последовательности (ESC [ ... m, K, и т.д.)
-        var result = text.replace(Regex("\\u001B\\[[;\\d]*[A-Za-z]"), "")
-        // Удаляем последовательности типа ESC ( ...
-        result = result.replace(Regex("\\u001B\\([A-Za-z]"), "")
-        // Удаляем OSC (ESC ] ... BEL)
-        result = result.replace(Regex("\\u001B\\]\\d+;[^\\u0007]*\\u0007"), "")
-        // Удаляем последовательности типа ESC [? ... h/l (например, ?2004)
-        result = result.replace(Regex("\\u001B\\[[?\\d;]*[hl]"), "")
-        // Дополнительно: удаляем символы возврата каретки и другие управляющие
-        result = result.replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]"), "")
-        return result
+    private suspend fun readOutput(input: InputStream) {
+        collectTerminalOutput(input) { _outputLines.value = it }
     }
 
     fun sendCommand(command: String) {
@@ -103,13 +116,14 @@ class SshViewModel : ViewModel() {
     }
 
     fun disconnect() {
-        readJob?.cancel()
-        readJob = null
+        connectionJob?.cancel()
+        connectionJob = null
+        _prompt.value = null
+        _outputLines.value = emptyList()
         channel?.disconnect()
         channel = null
         session?.disconnect()
         session = null
-        inputStream = null
         outputStream = null
         _connectionState.value = ConnectionState.Error("Disconnected")
     }
@@ -119,3 +133,47 @@ class SshViewModel : ViewModel() {
         super.onCleared()
     }
 }
+
+// The reader can block between lines. Wake the publisher only when output changes,
+// and conflate notifications rather than dropping lines during a burst.
+internal suspend fun collectTerminalOutput(input: InputStream, publish: (List<String>) -> Unit) = coroutineScope {
+    val history = ArrayDeque<String>(3000)
+    val changed = Channel<Unit>(Channel.CONFLATED)
+    launch(Dispatchers.IO) {
+        val reader = input.bufferedReader()
+        try {
+            while (isActive) {
+                val line = reader.readLine() ?: break
+                val filtered = filterAnsi(line)
+                if (filtered.isEmpty()) continue
+                synchronized(history) {
+                    if (history.size == 3000) history.removeFirst()
+                    history.addLast(filtered)
+                }
+                changed.send(Unit)
+            }
+        } finally {
+            changed.close()
+        }
+    }
+    for (signal in changed) {
+        delay(32)
+        val snapshot = synchronized(history) {
+            changed.tryReceive()
+            history.toList()
+        }
+        ensureActive()
+        publish(snapshot)
+    }
+}
+
+private val terminalControlCodes = listOf(
+    Regex("\\u001B\\[[;\\d]*[A-Za-z]"),
+    Regex("\\u001B\\([A-Za-z]"),
+    Regex("\\u001B\\]\\d+;[^\\u0007]*\\u0007"),
+    Regex("\\u001B\\[[?\\d;]*[hl]"),
+    Regex("[\\u0000-\\u0008\\u000B-\\u001F\\u007F]")
+)
+
+internal fun filterAnsi(text: String): String =
+    terminalControlCodes.fold(text) { line, pattern -> pattern.replace(line, "") }
